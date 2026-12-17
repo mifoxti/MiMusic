@@ -1,3 +1,4 @@
+import 'dart:math' show pi;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -26,17 +27,20 @@ import '../../../playlists/domain/repositories/playlists_repository.dart';
 import '../../../../presentation/widgets/artist_names_text.dart';
 import '../../../../presentation/pages/listening_room_page.dart';
 import '../widgets/full_player_track_menu.dart';
+import '../widgets/player_morph.dart';
 
 /// Контент полного плеера. Полупрозрачное стекло — у родителя ([ExpandablePlayerDock] / мини-плеер).
 class FullPlayerDockPanel extends StatelessWidget {
   const FullPlayerDockPanel({
     super.key,
+    required this.expansion,
     required this.audioPlayerService,
     this.playerCoverPalette,
     required this.onCollapse,
     required this.playlistsRepository,
   });
 
+  final Animation<double> expansion;
   final AudioPlayerService audioPlayerService;
   final PlayerCoverPaletteService? playerCoverPalette;
   final VoidCallback onCollapse;
@@ -46,305 +50,366 @@ class FullPlayerDockPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPaletteExtension.of(context).palette;
 
-    return SafeArea(
-      child: ListenableBuilder(
-        listenable: Listenable.merge([
-          audioPlayerService,
-          ListeningRoomSession.instance,
-          ?playerCoverPalette,
-        ]),
-        builder: (context, _) {
-          final isDark = Theme.of(context).brightness == Brightness.dark;
-          final coverColors =
-              playerCoverPalette?.colors ?? PlayerCoverGlassColors.fallback;
-          final track = audioPlayerService.currentTrack;
-          final duration = audioPlayerService.duration ?? Duration.zero;
-          final isPlaying = audioPlayerService.isPlaying;
-          final path = audioPlayerService.currentPlayablePath ?? '';
-          final liked = path.isNotEmpty && audioPlayerService.isPathLiked(path);
-          final disliked =
-              path.isNotEmpty && audioPlayerService.isPathDisliked(path);
-          final shuffleOn = audioPlayerService.shuffleEnabled;
-          final loop = audioPlayerService.loopMode;
-          final multiQueue = audioPlayerService.hasMultiTrackQueue;
-          final roomSession = ListeningRoomSession.instance;
-          final roomActive = roomSession.active;
-          final roomJoining = roomSession.joining;
-          final guestMode = roomActive && !roomSession.isHost;
-          final roomAccent = guestMode
-              ? const Color(0xFFC084FC)
-              : const Color(0xFF5FD1FF);
-          final guestEnabledColor = guestMode
-              ? const Color(0xFFE9D5FF)
-              : palette.textSecondary;
-          final guestDisabledColor = guestMode
-              ? const Color(0xFF21132F)
-              : palette.textMuted.withValues(alpha: 0.35);
-          final guestControlSurface = guestMode
-              ? const Color(0xFF3B1A57).withValues(alpha: 0.82)
-              : Colors.white.withValues(alpha: 0.18);
-          final trackAccent = roomActive
-              ? roomAccent
-              : coverColors.contrastAccent(isDark);
-          final trackTitleAccent = roomActive
-              ? palette.textPrimary
-              : coverColors.titleAccent(isDark);
-          final trackAccentSoft = roomActive
-              ? roomAccent.withValues(alpha: 0.82)
-              : coverColors.contrastAccentSoft(isDark);
-          final trackAccentMuted = roomActive
-              ? roomAccent.withValues(alpha: 0.72)
-              : coverColors.contrastAccentMuted(isDark);
-          if (track == null) {
-            return Center(
-              child: Text(
-                context.t('player.nothingPlaying'),
-                style: TextStyle(color: palette.textSecondary, fontSize: 16),
-              ),
-            );
-          }
-          final trackKey = track.assetPath;
-          final downloading = audioPlayerService.isTrackDownloading(trackKey);
-          final downloaded = audioPlayerService.isTrackDownloaded(trackKey);
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        audioPlayerService,
+        ListeningRoomSession.instance,
+        ?playerCoverPalette,
+      ]),
+      builder: (context, _) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final coverColors =
+            playerCoverPalette?.colors ?? PlayerCoverGlassColors.fallback;
+        final track = audioPlayerService.currentTrack;
+        final duration = audioPlayerService.duration ?? Duration.zero;
+        final isPlaying = audioPlayerService.isPlaying;
+        final path = audioPlayerService.currentPlayablePath ?? '';
+        final liked = path.isNotEmpty && audioPlayerService.isPathLiked(path);
+        final disliked =
+            path.isNotEmpty && audioPlayerService.isPathDisliked(path);
+        final shuffleOn = audioPlayerService.shuffleEnabled;
+        final loop = audioPlayerService.loopMode;
+        final multiQueue = audioPlayerService.hasMultiTrackQueue;
+        final roomSession = ListeningRoomSession.instance;
+        final roomActive = roomSession.active;
+        final roomJoining = roomSession.joining;
+        final guestMode = roomActive && !roomSession.isHost;
+        final roomAccent = guestMode
+            ? const Color(0xFFC084FC)
+            : const Color(0xFF5FD1FF);
+        final guestEnabledColor = guestMode
+            ? const Color(0xFFE9D5FF)
+            : palette.textSecondary;
+        final guestDisabledColor = guestMode
+            ? const Color(0xFF21132F)
+            : palette.textMuted.withValues(alpha: 0.35);
+        final guestControlSurface = guestMode
+            ? const Color(0xFF3B1A57).withValues(alpha: 0.82)
+            : Colors.white.withValues(alpha: 0.18);
+        final trackAccent = roomActive
+            ? roomAccent
+            : coverColors.contrastAccent(isDark);
+        final trackTitleAccent = roomActive
+            ? palette.textPrimary
+            : coverColors.titleAccent(isDark);
+        final trackAccentSoft = roomActive
+            ? roomAccent.withValues(alpha: 0.82)
+            : coverColors.contrastAccentSoft(isDark);
+        final trackAccentMuted = roomActive
+            ? roomAccent.withValues(alpha: 0.72)
+            : coverColors.contrastAccentMuted(isDark);
+        if (track == null) {
+          return Center(
+            child: Text(
+              context.t('player.nothingPlaying'),
+              style: TextStyle(color: palette.textSecondary, fontSize: 16),
+            ),
+          );
+        }
+        final trackKey = track.assetPath;
+        final downloading = audioPlayerService.isTrackDownloading(trackKey);
+        final downloaded = audioPlayerService.isTrackDownloaded(trackKey);
 
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
+        return PlayerMorph(
+          expansion: expansion,
+          cover: Hero(
+            tag: 'mimusic_player_cover',
+            child: buildTrackCover(
+              coverSource:
+                  playerCoverPalette?.cachedCoverFor(track) ??
+                  track.coverBytes ??
+                  track.coverFallbackPath,
+              width: 260,
+              height: 260,
+              borderRadius: BorderRadius.circular(32),
+              placeholder: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(32),
+                  color: trackAccent.withValues(alpha: 0.9),
                 ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                      color: palette.textPrimary,
-                      iconSize: 30,
-                      onPressed: onCollapse,
-                    ),
-                    const Spacer(),
-                    if (roomActive)
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.music_note_rounded,
+                  size: 56,
+                  color: Colors.white.withValues(alpha: 0.95),
+                ),
+              ),
+            ),
+          ),
+          play: _PlayPauseButton(
+            expansion: expansion,
+            isPlaying: isPlaying,
+            onPressed: roomActive && !roomSession.canControlPause
+                ? null
+                : audioPlayerService.togglePlayPause,
+            iconOverride: null,
+            foregroundColor: trackAccent,
+            disabledColor: guestDisabledColor,
+          ),
+          panel: (coverSlot, playSlot) => SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
                       IconButton(
-                        icon: const Icon(Icons.stop_rounded),
-                        color: roomAccent,
+                        icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                        color: palette.textPrimary,
+                        iconSize: 30,
+                        onPressed: onCollapse,
+                      ),
+                      const Spacer(),
+                      if (roomActive)
+                        IconButton(
+                          icon: const Icon(Icons.stop_rounded),
+                          color: roomAccent,
+                          tooltip:
+                              Localizations.localeOf(context).languageCode ==
+                                  'en'
+                              ? 'Leave room'
+                              : 'Покинуть комнату',
+                          onPressed: () => roomSession.end(),
+                        ),
+                      IconButton(
+                        icon: const Icon(Icons.queue_music_rounded),
+                        color: roomActive ? roomAccent : trackAccentSoft,
                         tooltip:
                             Localizations.localeOf(context).languageCode == 'en'
-                            ? 'Leave room'
-                            : 'Покинуть комнату',
-                        onPressed: () => roomSession.end(),
+                            ? 'Queue'
+                            : 'Очередь',
+                        onPressed: () {
+                          _showPlayerQueueSheet(
+                            context: context,
+                            palette: palette,
+                            audioPlayerService: audioPlayerService,
+                            roomSession: roomSession,
+                            roomActive: roomActive,
+                            currentTrack: track,
+                            playlistsRepository: playlistsRepository,
+                          );
+                        },
                       ),
-                    IconButton(
-                      icon: const Icon(Icons.queue_music_rounded),
-                      color: roomActive ? roomAccent : trackAccentSoft,
-                      tooltip:
-                          Localizations.localeOf(context).languageCode == 'en'
-                          ? 'Queue'
-                          : 'Очередь',
-                      onPressed: () {
-                        _showPlayerQueueSheet(
-                          context: context,
-                          palette: palette,
+                      IconButton(
+                        icon: downloading
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Icon(
+                                downloaded
+                                    ? Icons.download_done_rounded
+                                    : Icons.download_rounded,
+                              ),
+                        color: roomActive ? roomAccent : trackAccentSoft,
+                        tooltip:
+                            Localizations.localeOf(context).languageCode == 'en'
+                            ? (downloaded ? 'Cached' : 'Download track')
+                            : (downloaded ? 'Закешировано' : 'Скачать трек'),
+                        onPressed: downloading || downloaded
+                            ? null
+                            : () async {
+                                if (!await ServerConnectivity.instance
+                                    .ensureOnline(context)) {
+                                  return;
+                                }
+                                final result = await audioPlayerService
+                                    .downloadTrack(track);
+                                if (!context.mounted) return;
+                                showTrackDownloadSnackBar(context, result);
+                              },
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.more_vert_rounded),
+                        color: roomActive ? roomAccent : trackAccentSoft,
+                        onPressed: () => showFullPlayerTrackMenu(
+                          context,
                           audioPlayerService: audioPlayerService,
-                          roomSession: roomSession,
-                          roomActive: roomActive,
-                          currentTrack: track,
                           playlistsRepository: playlistsRepository,
-                        );
-                      },
-                    ),
-                    IconButton(
-                      icon: downloading
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              downloaded
-                                  ? Icons.download_done_rounded
-                                  : Icons.download_rounded,
-                            ),
-                      color: roomActive ? roomAccent : trackAccentSoft,
-                      tooltip:
-                          Localizations.localeOf(context).languageCode == 'en'
-                          ? (downloaded ? 'Cached' : 'Download track')
-                          : (downloaded ? 'Закешировано' : 'Скачать трек'),
-                      onPressed: downloading || downloaded
-                          ? null
-                          : () async {
-                              if (!await ServerConnectivity.instance
-                                  .ensureOnline(context)) {
-                                return;
-                              }
-                              final result = await audioPlayerService
-                                  .downloadTrack(track);
-                              if (!context.mounted) return;
-                              showTrackDownloadSnackBar(context, result);
-                            },
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.more_vert_rounded),
-                      color: roomActive ? roomAccent : trackAccentSoft,
-                      onPressed: () => showFullPlayerTrackMenu(
-                        context,
-                        audioPlayerService: audioPlayerService,
-                        playlistsRepository: playlistsRepository,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.only(bottom: 24),
-                  child: Column(
-                    children: [
-                      Hero(
-                        tag: 'mimusic_player_cover',
-                        child: buildTrackCover(
-                          coverSource:
-                              track.coverBytes ?? track.coverFallbackPath,
-                          width: 260,
-                          height: 260,
-                          borderRadius: BorderRadius.circular(32),
-                          placeholder: Container(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(32),
-                              color: trackAccent.withValues(alpha: 0.9),
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(
-                              Icons.music_note_rounded,
-                              size: 56,
-                              color: Colors.white.withValues(alpha: 0.95),
-                            ),
-                          ),
                         ),
                       ),
-                      const SizedBox(height: 28),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 28),
-                        child: Column(
-                          children: [
-                            Text(
-                              track.title,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 26,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.4,
-                                height: 1.12,
-                                color: trackTitleAccent,
-                                shadows: roomActive
-                                    ? null
-                                    : [
-                                        Shadow(
-                                          color: trackTitleAccent.withValues(
-                                            alpha: isDark ? 0.35 : 0.2,
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(bottom: 24),
+                    child: Column(
+                      children: [
+                        coverSlot,
+                        const SizedBox(height: 28),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 28),
+                          child: Column(
+                            children: [
+                              Text(
+                                track.title,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.4,
+                                  height: 1.12,
+                                  color: trackTitleAccent,
+                                  shadows: roomActive
+                                      ? null
+                                      : [
+                                          Shadow(
+                                            color: trackTitleAccent.withValues(
+                                              alpha: isDark ? 0.35 : 0.2,
+                                            ),
+                                            blurRadius: 12,
                                           ),
-                                          blurRadius: 12,
+                                        ],
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                child: track.artistDisplay.trim().isEmpty
+                                    ? Text(
+                                        context.t('common.notSpecifiedArtist'),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w500,
+                                          color: palette.textMuted,
                                         ),
-                                      ],
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              child: track.artistDisplay.trim().isEmpty
-                                  ? Text(
-                                      context.t('common.notSpecifiedArtist'),
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w500,
-                                        color: palette.textMuted,
+                                      )
+                                    : ArtistNamesText(
+                                        artistsText: track.artistDisplay,
+                                        textAlign: TextAlign.center,
+                                        audioPlayerService: audioPlayerService,
+                                        onBeforeNavigate:
+                                            PlayerDockHost.collapse,
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w500,
+                                          color: trackAccent,
+                                        ),
                                       ),
-                                    )
-                                  : ArtistNamesText(
-                                      artistsText: track.artistDisplay,
-                                      textAlign: TextAlign.center,
-                                      audioPlayerService: audioPlayerService,
-                                      onBeforeNavigate: PlayerDockHost.collapse,
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w500,
-                                        color: trackAccent,
+                              ),
+                              const SizedBox(height: 24),
+                              ValueListenableBuilder<Duration>(
+                                valueListenable:
+                                    audioPlayerService.positionListenable,
+                                builder: (context, position, _) {
+                                  final max = duration.inMilliseconds
+                                      .toDouble();
+                                  final value = position.inMilliseconds.clamp(
+                                    0,
+                                    duration.inMilliseconds,
+                                  );
+                                  return _PlayerSeekBar(
+                                    audioPlayerService: audioPlayerService,
+                                    accentColor: trackAccent,
+                                    timeLabelColor: trackAccentMuted,
+                                    disabledColor: guestDisabledColor,
+                                    enabled:
+                                        !roomActive ||
+                                        roomSession.canControlSeek,
+                                    clampedPositionMs: value,
+                                    duration: duration,
+                                    sliderMax: max > 0 ? max : 1,
+                                    sliderValueFromService: value.toDouble(),
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 20),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  _RoundIconButton(
+                                    icon: Icons.skip_previous_rounded,
+                                    onPressed:
+                                        roomActive &&
+                                            !roomSession.canControlSkip
+                                        ? null
+                                        : audioPlayerService.skipToPrevious,
+                                    foregroundColor: roomActive
+                                        ? guestEnabledColor
+                                        : trackAccent,
+                                    disabledColor: guestDisabledColor,
+                                    backgroundColor: guestControlSurface,
+                                  ),
+                                  const SizedBox(width: 20),
+                                  playSlot,
+                                  const SizedBox(width: 20),
+                                  _RoundIconButton(
+                                    icon: Icons.skip_next_rounded,
+                                    onPressed:
+                                        roomActive &&
+                                            !roomSession.canControlSkip
+                                        ? null
+                                        : audioPlayerService.skipToNext,
+                                    foregroundColor: roomActive
+                                        ? guestEnabledColor
+                                        : trackAccent,
+                                    disabledColor: guestDisabledColor,
+                                    backgroundColor: guestControlSurface,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 20),
+                              if (roomActive) ...[
+                                if (roomJoining) ...[
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 10,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: palette.primaryDark.withValues(
+                                        alpha: 0.28,
+                                      ),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: palette.textPrimary.withValues(
+                                          alpha: 0.2,
+                                        ),
                                       ),
                                     ),
-                            ),
-                            const SizedBox(height: 24),
-                            ValueListenableBuilder<Duration>(
-                              valueListenable:
-                                  audioPlayerService.positionListenable,
-                              builder: (context, position, _) {
-                                final max = duration.inMilliseconds.toDouble();
-                                final value = position.inMilliseconds.clamp(
-                                  0,
-                                  duration.inMilliseconds,
-                                );
-                                return _PlayerSeekBar(
-                                  audioPlayerService: audioPlayerService,
-                                  accentColor: trackAccent,
-                                  timeLabelColor: trackAccentMuted,
-                                  disabledColor: guestDisabledColor,
-                                  enabled:
-                                      !roomActive || roomSession.canControlSeek,
-                                  clampedPositionMs: value,
-                                  duration: duration,
-                                  sliderMax: max > 0 ? max : 1,
-                                  sliderValueFromService: value.toDouble(),
-                                );
-                              },
-                            ),
-                            const SizedBox(height: 20),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                _RoundIconButton(
-                                  icon: Icons.skip_previous_rounded,
-                                  onPressed:
-                                      roomActive && !roomSession.canControlSkip
-                                      ? null
-                                      : audioPlayerService.skipToPrevious,
-                                  foregroundColor: roomActive
-                                      ? guestEnabledColor
-                                      : trackAccent,
-                                  disabledColor: guestDisabledColor,
-                                  backgroundColor: guestControlSurface,
-                                ),
-                                const SizedBox(width: 20),
-                                _PlayPauseButton(
-                                  isPlaying: isPlaying,
-                                  onPressed:
-                                      roomActive && !roomSession.canControlPause
-                                      ? null
-                                      : audioPlayerService.togglePlayPause,
-                                  iconOverride: null,
-                                  foregroundColor: trackAccent,
-                                  disabledColor: guestDisabledColor,
-                                ),
-                                const SizedBox(width: 20),
-                                _RoundIconButton(
-                                  icon: Icons.skip_next_rounded,
-                                  onPressed:
-                                      roomActive && !roomSession.canControlSkip
-                                      ? null
-                                      : audioPlayerService.skipToNext,
-                                  foregroundColor: roomActive
-                                      ? guestEnabledColor
-                                      : trackAccent,
-                                  disabledColor: guestDisabledColor,
-                                  backgroundColor: guestControlSurface,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 20),
-                            if (roomActive) ...[
-                              if (roomJoining) ...[
+                                    child: Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: roomAccent,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            Localizations.localeOf(
+                                                      context,
+                                                    ).languageCode ==
+                                                    'en'
+                                                ? 'Connecting to room...'
+                                                : 'Подключение к комнате...',
+                                            style: TextStyle(
+                                              color: palette.textPrimary,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                ],
                                 Container(
                                   width: double.infinity,
                                   padding: const EdgeInsets.symmetric(
@@ -352,25 +417,19 @@ class FullPlayerDockPanel extends StatelessWidget {
                                     vertical: 10,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: palette.primaryDark.withValues(
-                                      alpha: 0.28,
-                                    ),
+                                    color: trackAccent.withValues(alpha: 0.2),
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
-                                      color: palette.textPrimary.withValues(
-                                        alpha: 0.2,
+                                      color: trackAccent.withValues(
+                                        alpha: 0.45,
                                       ),
                                     ),
                                   ),
                                   child: Row(
                                     children: [
-                                      SizedBox(
-                                        width: 14,
-                                        height: 14,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: roomAccent,
-                                        ),
+                                      Icon(
+                                        Icons.groups_rounded,
+                                        color: trackAccent,
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
@@ -379,216 +438,180 @@ class FullPlayerDockPanel extends StatelessWidget {
                                                     context,
                                                   ).languageCode ==
                                                   'en'
-                                              ? 'Connecting to room...'
-                                              : 'Подключение к комнате...',
+                                              ? 'Room active: ${roomSession.listenersCount} listeners'
+                                              : 'Комната активна: ${roomSession.listenersCount} слушают',
                                           style: TextStyle(
                                             color: palette.textPrimary,
                                             fontWeight: FontWeight.w600,
                                           ),
                                         ),
                                       ),
+                                      if (roomSession.isHost)
+                                        IconButton(
+                                          tooltip:
+                                              Localizations.localeOf(
+                                                    context,
+                                                  ).languageCode ==
+                                                  'en'
+                                              ? 'Room settings'
+                                              : 'Настройки комнаты',
+                                          icon: const Icon(
+                                            Icons.settings_rounded,
+                                          ),
+                                          color: trackAccent,
+                                          onPressed: () {
+                                            _showRoomManageSheet(
+                                              context: context,
+                                              palette: palette,
+                                              audioPlayerService:
+                                                  audioPlayerService,
+                                              roomSession: roomSession,
+                                              initialView:
+                                                  _RoomManageView.settings,
+                                            );
+                                          },
+                                        ),
                                     ],
                                   ),
                                 ),
-                                const SizedBox(height: 12),
+                                const SizedBox(height: 16),
                               ],
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: trackAccent.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: trackAccent.withValues(alpha: 0.45),
+                              if (!roomActive)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
                                   ),
+                                  child: _ListenTogetherGlassButton(
+                                    label: context.t('player.listenTogether'),
+                                    accentColor: trackAccent,
+                                    isDark: isDark,
+                                    onPressed: () {
+                                      if (FullPlayerVisibility.open.value) {
+                                        PlayerDockHost.collapse();
+                                      }
+                                      Navigator.of(context).push(
+                                        ShellMaterialPageRoute<void>(
+                                          settings: const RouteSettings(
+                                            name: ListeningRoomPage.routeName,
+                                          ),
+                                          builder: (_) => ListeningRoomPage(
+                                            audioPlayerService:
+                                                audioPlayerService,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              const SizedBox(height: 16),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
                                 ),
                                 child: Row(
                                   children: [
-                                    Icon(
-                                      Icons.groups_rounded,
-                                      color: trackAccent,
-                                    ),
-                                    const SizedBox(width: 8),
                                     Expanded(
-                                      child: Text(
-                                        Localizations.localeOf(
-                                                  context,
-                                                ).languageCode ==
-                                                'en'
-                                            ? 'Room active: ${roomSession.listenersCount} listeners'
-                                            : 'Комната активна: ${roomSession.listenersCount} слушают',
-                                        style: TextStyle(
-                                          color: palette.textPrimary,
-                                          fontWeight: FontWeight.w600,
+                                      child: Center(
+                                        child: _LikeCircle(
+                                          icon: disliked
+                                              ? Icons.thumb_down_rounded
+                                              : Icons
+                                                    .thumb_down_off_alt_rounded,
+                                          filled: disliked,
+                                          onPressed: () => audioPlayerService
+                                              .toggleDislikeCurrent(),
+                                          palette: palette,
+                                          accentWhenOn: guestMode
+                                              ? guestEnabledColor
+                                              : const Color(0xFFE57373),
+                                          backgroundColor: guestMode
+                                              ? guestControlSurface
+                                              : null,
                                         ),
                                       ),
                                     ),
-                                    if (roomSession.isHost)
-                                      IconButton(
-                                        tooltip:
-                                            Localizations.localeOf(
-                                                  context,
-                                                ).languageCode ==
-                                                'en'
-                                            ? 'Room settings'
-                                            : 'Настройки комнаты',
-                                        icon: const Icon(
-                                          Icons.settings_rounded,
+                                    Expanded(
+                                      child: Center(
+                                        child: _RepeatGlyph(
+                                          mode: loop,
+                                          onPressed:
+                                              roomActive &&
+                                                  !roomSession.canControlRepeat
+                                              ? null
+                                              : () => audioPlayerService
+                                                    .cycleLoopMode(),
+                                          palette: palette,
+                                          accentColor: roomActive
+                                              ? roomAccent
+                                              : (loop != LoopMode.off
+                                                    ? trackAccent
+                                                    : trackAccentSoft),
+                                          disabledColor: guestDisabledColor,
+                                          backgroundColor: guestControlSurface,
                                         ),
-                                        color: trackAccent,
-                                        onPressed: () {
-                                          _showRoomManageSheet(
-                                            context: context,
-                                            palette: palette,
-                                            audioPlayerService:
-                                                audioPlayerService,
-                                            roomSession: roomSession,
-                                            initialView:
-                                                _RoomManageView.settings,
-                                          );
-                                        },
                                       ),
+                                    ),
+                                    Expanded(
+                                      child: Center(
+                                        child: _TransportGlyph(
+                                          icon: Icons.shuffle_rounded,
+                                          active: shuffleOn,
+                                          enabled:
+                                              multiQueue &&
+                                              (!roomActive ||
+                                                  roomSession
+                                                      .canControlShuffle),
+                                          onPressed:
+                                              multiQueue &&
+                                                  (!roomActive ||
+                                                      roomSession
+                                                          .canControlShuffle)
+                                              ? () => audioPlayerService
+                                                    .toggleShuffle()
+                                              : null,
+                                          palette: palette,
+                                          accentColor: roomActive
+                                              ? roomAccent
+                                              : (shuffleOn
+                                                    ? trackAccent
+                                                    : trackAccentSoft),
+                                          disabledColor: guestDisabledColor,
+                                          backgroundColor: guestControlSurface,
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Center(
+                                        child: _LikeCircle(
+                                          icon: liked
+                                              ? Icons.favorite_rounded
+                                              : Icons.favorite_border_rounded,
+                                          filled: liked,
+                                          onPressed: () =>
+                                              audioPlayerService.toggleLike(),
+                                          palette: palette,
+                                          accentWhenOn: trackAccent,
+                                          backgroundColor: guestMode
+                                              ? guestControlSurface
+                                              : null,
+                                        ),
+                                      ),
+                                    ),
                                   ],
                                 ),
                               ),
-                              const SizedBox(height: 16),
                             ],
-                            if (!roomActive)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                ),
-                                child: _ListenTogetherGlassButton(
-                                  label: context.t('player.listenTogether'),
-                                  accentColor: trackAccent,
-                                  isDark: isDark,
-                                  onPressed: () {
-                                    if (FullPlayerVisibility.open.value) {
-                                      PlayerDockHost.collapse();
-                                    }
-                                    Navigator.of(context).push(
-                                      ShellMaterialPageRoute<void>(
-                                        settings: const RouteSettings(
-                                          name: ListeningRoomPage.routeName,
-                                        ),
-                                        builder: (_) => ListeningRoomPage(
-                                          audioPlayerService:
-                                              audioPlayerService,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            const SizedBox(height: 16),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Center(
-                                      child: _LikeCircle(
-                                        icon: disliked
-                                            ? Icons.thumb_down_rounded
-                                            : Icons.thumb_down_off_alt_rounded,
-                                        filled: disliked,
-                                        onPressed: () => audioPlayerService
-                                            .toggleDislikeCurrent(),
-                                        palette: palette,
-                                        accentWhenOn: guestMode
-                                            ? guestEnabledColor
-                                            : const Color(0xFFE57373),
-                                        backgroundColor: guestMode
-                                            ? guestControlSurface
-                                            : null,
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Center(
-                                      child: _RepeatGlyph(
-                                        mode: loop,
-                                        onPressed:
-                                            roomActive &&
-                                                !roomSession.canControlRepeat
-                                            ? null
-                                            : () => audioPlayerService
-                                                  .cycleLoopMode(),
-                                        palette: palette,
-                                        accentColor: roomActive
-                                            ? roomAccent
-                                            : (loop != LoopMode.off
-                                                  ? trackAccent
-                                                  : trackAccentSoft),
-                                        disabledColor: guestDisabledColor,
-                                        backgroundColor: guestControlSurface,
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Center(
-                                      child: _TransportGlyph(
-                                        icon: Icons.shuffle_rounded,
-                                        active: shuffleOn,
-                                        enabled:
-                                            multiQueue &&
-                                            (!roomActive ||
-                                                roomSession.canControlShuffle),
-                                        onPressed:
-                                            multiQueue &&
-                                                (!roomActive ||
-                                                    roomSession
-                                                        .canControlShuffle)
-                                            ? () => audioPlayerService
-                                                  .toggleShuffle()
-                                            : null,
-                                        palette: palette,
-                                        accentColor: roomActive
-                                            ? roomAccent
-                                            : (shuffleOn
-                                                  ? trackAccent
-                                                  : trackAccentSoft),
-                                        disabledColor: guestDisabledColor,
-                                        backgroundColor: guestControlSurface,
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Center(
-                                      child: _LikeCircle(
-                                        icon: liked
-                                            ? Icons.favorite_rounded
-                                            : Icons.favorite_border_rounded,
-                                        filled: liked,
-                                        onPressed: () =>
-                                            audioPlayerService.toggleLike(),
-                                        palette: palette,
-                                        accentWhenOn: trackAccent,
-                                        backgroundColor: guestMode
-                                            ? guestControlSurface
-                                            : null,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
-          );
-        },
-      ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1790,7 +1813,9 @@ class _RoundIconButton extends StatelessWidget {
 }
 
 class _PlayPauseButton extends StatelessWidget {
+  final Animation<double> expansion;
   const _PlayPauseButton({
+    required this.expansion,
     required this.isPlaying,
     required this.onPressed,
     required this.foregroundColor,
@@ -1806,40 +1831,13 @@ class _PlayPauseButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppPaletteExtension.of(context).palette;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final enabled = onPressed != null;
-    final bgColors = isDark
-        ? [
-            enabled ? palette.playbackButtonBg : disabledColor,
-            enabled
-                ? palette.playbackButtonBg.withValues(alpha: 0.9)
-                : disabledColor,
-          ]
-        : [
-            enabled ? Colors.white.withValues(alpha: 0.95) : disabledColor,
-            enabled ? Colors.white.withValues(alpha: 0.8) : disabledColor,
-          ];
-    final iconColor = enabled
-        ? foregroundColor
-        : disabledColor.withValues(alpha: 0.55);
-    final shadowColor = isDark
-        ? Colors.black.withValues(alpha: 0.4)
-        : Colors.black.withValues(alpha: 0.18);
-    return SizedBox(
-      width: 76,
-      height: 76,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: LinearGradient(colors: bgColors),
-          boxShadow: [
-            BoxShadow(
-              color: shadowColor,
-              blurRadius: 16,
-              offset: const Offset(0, 5),
-            ),
-          ],
+    final disabled = disabledColor.withValues(alpha: 0.55);
+    return SizedBox.square(
+      dimension: 76,
+      child: CustomPaint(
+        painter: _TransportRing(
+          expansion,
+          onPressed == null ? disabled : foregroundColor,
         ),
         child: IconButton(
           padding: EdgeInsets.zero,
@@ -1848,10 +1846,42 @@ class _PlayPauseButton extends StatelessWidget {
                 (isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
           ),
           iconSize: 38,
-          color: iconColor,
+          color: foregroundColor,
+          disabledColor: disabled,
           onPressed: onPressed,
         ),
       ),
     );
   }
+}
+
+/// Follow the dock in both directions, including a reversal halfway through.
+class _TransportRing extends CustomPainter {
+  _TransportRing(this.expansion, this.color) : super(repaint: expansion);
+  final Animation<double> expansion;
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = const Interval(
+      0.18,
+      0.94,
+      curve: Curves.easeInOut,
+    ).transform(expansion.value);
+    if (t <= 0) return;
+    final bounds = (Offset.zero & size).deflate(3);
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round
+      ..color = color;
+    if (t == 1) {
+      canvas.drawOval(bounds, stroke);
+    } else {
+      canvas.drawArc(bounds, -pi / 2, 2 * pi * t, false, stroke);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TransportRing oldDelegate) =>
+      oldDelegate.expansion != expansion || oldDelegate.color != color;
 }

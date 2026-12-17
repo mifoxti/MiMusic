@@ -17,12 +17,12 @@ const double _kChromeHeightBelowMiniTop =
     64.0 + 12.0 + (12.0 + 60.0 + 12.0) + 12.0;
 
 /// Свёрнутый прямоугольник мини-плеера в локальных координатах слоя дока (как у реального мини).
-Rect collapsedMiniRectInOverlay(Size overlaySize) {
+Rect collapsedMiniRectInOverlay(Size overlaySize, {double bottomInset = 0}) {
   const miniH = 64.0;
   const hPad = 12.0;
   final w = overlaySize.width;
   final h = overlaySize.height;
-  final top = h - _kChromeHeightBelowMiniTop;
+  final top = h - bottomInset - _kChromeHeightBelowMiniTop;
   return Rect.fromLTWH(hPad, top, w - 2 * hPad, miniH);
 }
 
@@ -49,12 +49,16 @@ class ExpandablePlayerDock extends StatelessWidget {
       builder: (context, constraints) {
         final overlaySize = Size(constraints.maxWidth, constraints.maxHeight);
         final full = Rect.fromLTWH(0, 0, overlaySize.width, overlaySize.height);
-        final begin = collapsedMiniRectInOverlay(overlaySize);
+        final begin = collapsedMiniRectInOverlay(
+          overlaySize,
+          bottomInset: MediaQuery.paddingOf(context).bottom,
+        );
 
         return ListenableBuilder(
           listenable: Listenable.merge([expandController, playerCoverPalette]),
           child: RepaintBoundary(
             child: FullPlayerDockPanel(
+              expansion: expandController,
               audioPlayerService: audioPlayerService,
               playerCoverPalette: playerCoverPalette,
               onCollapse: onCollapse,
@@ -73,15 +77,11 @@ class ExpandablePlayerDock extends StatelessWidget {
               BorderRadius.zero,
               u,
             )!;
-            final borderW = u >= 0.995 ? 0.0 : 1.0;
+            final borderW = 1.0 - u;
             final isDark = Theme.of(context).brightness == Brightness.dark;
             final palette = playerCoverPalette;
             final crossfading = palette.isCrossfading;
-            // Размытие контента под плеером (как у мини): раньше, чем раньше — с ~35% разворота.
-            // BackdropFilter is the expensive part of the morph. Keep it off
-            // while the card is moving and enable one stable filter after the
-            // geometry has settled instead of animating blur every frame.
-            final blurSigma = raw < 1.0 ? 0.0 : AppGlass.blurSigma;
+            final glass = Curves.easeInOut.transform(u);
 
             return Stack(
               fit: StackFit.expand,
@@ -115,12 +115,23 @@ class ExpandablePlayerDock extends StatelessWidget {
                           : null,
                       crossfade: palette.shellCrossfade,
                       isDark: isDark,
-                      seeThrough: u > 0.35,
+                      expansion: glass,
+                      fullSize: overlaySize,
                       borderRadius: radius,
                       showBorder: borderW > 0,
                       borderWidth: borderW,
-                      blurSigma: blurSigma,
-                      boxShadow: u < 0.98 ? AppGlass.cardShadows(isDark) : null,
+                      blurSigma: AppGlass.blurSigma,
+                      // The shadow is visible through the translucent fill.
+                      boxShadow: u == 1
+                          ? null
+                          : [
+                              for (final shadow in AppGlass.cardShadows(isDark))
+                                shadow.copyWith(
+                                  color: shadow.color.withValues(
+                                    alpha: shadow.color.a * (1 - u),
+                                  ),
+                                ),
+                            ],
                       child: Stack(
                         clipBehavior: Clip.hardEdge,
                         fit: StackFit.expand,
@@ -130,25 +141,19 @@ class ExpandablePlayerDock extends StatelessWidget {
                             audioPlayerService: audioPlayerService,
                             playerCoverPalette: playerCoverPalette,
                           ),
-                          if (u > 0.14)
-                            Positioned.fill(
-                              child: IgnorePointer(
-                                ignoring: u < 0.22,
-                                child: Opacity(
-                                  opacity: ((u - 0.14) / 0.72).clamp(0.0, 1.0),
-                                  // Keep content at its final layout size while
-                                  // the enclosing glass clips the expanding card.
-                                  child: OverflowBox(
-                                    alignment: Alignment.topCenter,
-                                    minWidth: overlaySize.width,
-                                    maxWidth: overlaySize.width,
-                                    minHeight: overlaySize.height,
-                                    maxHeight: overlaySize.height,
-                                    child: fullPanel,
-                                  ),
-                                ),
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              ignoring: raw < 1,
+                              child: OverflowBox(
+                                alignment: Alignment.topCenter,
+                                minWidth: overlaySize.width,
+                                maxWidth: overlaySize.width,
+                                minHeight: overlaySize.height,
+                                maxHeight: overlaySize.height,
+                                child: fullPanel,
                               ),
                             ),
+                          ),
                         ],
                       ),
                     ),
@@ -196,32 +201,37 @@ class _DockMiniLayer extends StatelessWidget {
         if (track == null) {
           return const SizedBox.shrink();
         }
-        final miniOp = (1.0 - (u / 0.48).clamp(0.0, 1.0));
+        final miniOp = (1.0 - (u / 0.24).clamp(0.0, 1.0));
         return Positioned.fill(
           child: RepaintBoundary(
             child: IgnorePointer(
               ignoring: miniOp < 0.05,
               child: Opacity(
                 opacity: miniOp,
-                child: MiniPlayerInterior(
-                  track: track,
-                  trackProgress: progress,
-                  positionListenable: audioPlayerService.positionListenable,
-                  duration: dur,
-                  isPlaying: audioPlayerService.isPlaying,
-                  playerCoverPalette: playerCoverPalette,
-                  collaborativeMode: ListeningRoomSession.instance.active,
-                  collaborativeGuestMode:
-                      ListeningRoomSession.instance.active &&
-                      !ListeningRoomSession.instance.isHost,
-                  guestLocalPauseActive:
-                      audioPlayerService.guestLocalPauseActive,
-                  onTap: () {},
-                  onPlayPause:
-                      ListeningRoomSession.instance.active &&
-                          !ListeningRoomSession.instance.canControlPause
-                      ? null
-                      : () => audioPlayerService.togglePlayPause(),
+                child: Align(
+                  alignment: Alignment.center,
+                  child: MiniPlayerInterior(
+                    track: track,
+                    showSharedControls: false,
+                    trackProgress: progress,
+                    progressOpacity: 1 - (u / 0.08).clamp(0.0, 1.0),
+                    positionListenable: audioPlayerService.positionListenable,
+                    duration: dur,
+                    isPlaying: audioPlayerService.isPlaying,
+                    playerCoverPalette: playerCoverPalette,
+                    collaborativeMode: ListeningRoomSession.instance.active,
+                    collaborativeGuestMode:
+                        ListeningRoomSession.instance.active &&
+                        !ListeningRoomSession.instance.isHost,
+                    guestLocalPauseActive:
+                        audioPlayerService.guestLocalPauseActive,
+                    onTap: () {},
+                    onPlayPause:
+                        ListeningRoomSession.instance.active &&
+                            !ListeningRoomSession.instance.canControlPause
+                        ? null
+                        : () => audioPlayerService.togglePlayPause(),
+                  ),
                 ),
               ),
             ),

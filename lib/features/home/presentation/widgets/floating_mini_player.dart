@@ -3,7 +3,6 @@ import 'package:flutter/foundation.dart';
 
 import '../../../../core/audio/track.dart';
 import '../../../../core/constants/app_constants.dart';
-import '../../../../core/player/player_corner_gradient.dart';
 import '../../../../core/player/player_cover_palette_service.dart';
 import '../../../../core/player/player_glass_shell.dart';
 import '../../../../core/theme/app_glass.dart';
@@ -18,6 +17,8 @@ class MiniPlayerInterior extends StatelessWidget {
     this.playerCoverPalette,
     this.seeThroughChrome = false,
     this.trackProgress = 0.5,
+    this.progressOpacity = 1.0,
+    this.showSharedControls = true,
     this.positionListenable,
     this.duration,
     this.isPlaying = true,
@@ -34,6 +35,8 @@ class MiniPlayerInterior extends StatelessWidget {
   /// На экранах настроек: без цветной подложки прогресса — только blur снаружи.
   final bool seeThroughChrome;
   final double trackProgress;
+  final double progressOpacity;
+  final bool showSharedControls;
   final ValueListenable<Duration>? positionListenable;
   final Duration? duration;
   final bool isPlaying;
@@ -47,7 +50,6 @@ class MiniPlayerInterior extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPaletteExtension.of(context).palette;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    const radius = AppConstants.radiusLarge;
     const coverRadius = AppConstants.radiusMedium;
     const height = 64.0;
     const coverSize = 48.0;
@@ -63,155 +65,32 @@ class MiniPlayerInterior extends StatelessWidget {
         : const Color(0xFF5FD1FF);
     final guestSurface = const Color(0xFF3B1A57).withValues(alpha: 0.72);
 
-    Widget progressLayer(double trackProgress) {
-      if (seeThroughChrome) {
-        return const SizedBox.expand();
-      }
-      final progressRemainGlass = isDark
-          ? Colors.white.withValues(alpha: 0.06)
-          : Colors.white.withValues(alpha: 0.2);
-      final glassTint = AppGlass.tint(isDark);
-      final borderGlass = AppGlass.border(isDark);
-      final progressPlayedGlass = collaborativeMode
-          ? Color.alphaBlend(
-              sessionAccent.withValues(
-                alpha: collaborativeGuestMode ? 0.42 : (isDark ? 0.28 : 0.22),
-              ),
-              glassTint,
-            )
-          : null;
-
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final progress = trackProgress.clamp(0.0, 1.0);
-          final maxW = constraints.maxWidth;
-          final progressWidth = (maxW * progress).clamp(0.0, maxW);
-          final roundedLeft = Radius.circular(radius);
-          final notAtEnd = progressWidth < maxW - 0.5;
-
-          Widget remainFill() {
-            if (!useCoverPalette) {
-              return DecoratedBox(
-                decoration: BoxDecoration(color: progressRemainGlass),
-                child: const SizedBox.expand(),
-              );
-            }
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                ColoredBox(
-                  color: isDark
-                      ? Colors.black.withValues(alpha: 0.26)
-                      : Colors.white.withValues(alpha: 0.36),
-                ),
-                PlayerCornerHazeLayer(
-                  colors: playerCoverPalette!.colors
-                      .softened(strength: 0.88)
-                      .progressRemainCorners(isDark),
-                  blurSigma: isDark ? 16 : 12,
-                  radius: 1.15,
-                ),
-              ],
-            );
-          }
-
-          Widget playedFill() {
-            if (collaborativeMode) {
-              return Container(
-                width: progressWidth,
-                height: double.infinity,
-                decoration: BoxDecoration(
-                  color: progressPlayedGlass,
-                  borderRadius: BorderRadius.horizontal(
-                    left: roundedLeft,
-                    right: notAtEnd ? Radius.zero : roundedLeft,
-                  ),
-                  border: notAtEnd
-                      ? Border(right: BorderSide(color: borderGlass, width: 1))
-                      : null,
-                ),
-              );
-            }
-            final progressEdge = isDark
-                ? Colors.white.withValues(alpha: 0.32)
-                : Colors.white.withValues(alpha: 0.5);
-            final corners = playerCoverPalette!.colors
-                .softened(strength: 0.52)
-                .progressPlayedCorners(isDark);
-            return SizedBox(
-              width: progressWidth,
-              height: double.infinity,
-              child: ClipRRect(
-                borderRadius: BorderRadius.horizontal(
-                  left: roundedLeft,
-                  right: notAtEnd ? Radius.zero : roundedLeft,
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    PlayerCornerHazeLayer(
-                      colors: corners,
-                      blurSigma: isDark ? 30 : 24,
-                      radius: 1.28,
-                    ),
-                    if (notAtEnd)
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: Container(width: 1, color: progressEdge),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          return Stack(
-            alignment: Alignment.centerLeft,
-            clipBehavior: Clip.hardEdge,
-            children: [
-              if (notAtEnd)
-                Positioned(
-                  left: progressWidth,
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  child: remainFill(),
-                )
-              else if (!useCoverPalette)
-                Positioned.fill(child: remainFill()),
-              if (progressWidth > 0) playedFill(),
-            ],
-          );
-        },
-      );
-    }
-
     final leadingIcon = collaborativeGuestMode && guestLocalPauseActive
         ? Icons.volume_off_rounded
         : isPlaying
         ? Icons.pause_rounded
         : Icons.play_arrow_rounded;
 
-    final interior = SizedBox(
+    return SizedBox(
       height: height,
       child: Stack(
         clipBehavior: Clip.hardEdge,
         children: [
-          Positioned.fill(
-            child: RepaintBoundary(
-              child: positionListenable == null
-                  ? progressLayer(trackProgress)
-                  : ValueListenableBuilder<Duration>(
-                      valueListenable: positionListenable!,
-                      builder: (context, position, _) {
-                        final ms = duration?.inMilliseconds ?? 0;
-                        return progressLayer(
-                          ms > 0 ? position.inMilliseconds / ms : 0,
-                        );
-                      },
-                    ),
+          if (!seeThroughChrome && progressOpacity > 0)
+            Positioned.fill(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _MiniProgress(
+                    position: positionListenable,
+                    duration: duration,
+                    fallback: trackProgress,
+                    accent: collaborativeMode ? sessionAccent : coverAccent,
+                    isDark: isDark,
+                    opacity: progressOpacity,
+                  ),
+                ),
+              ),
             ),
-          ),
           Positioned(
             left: 0,
             right: 0,
@@ -226,32 +105,35 @@ class MiniPlayerInterior extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: onPlayPause,
-                      customBorder: const CircleBorder(),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: collaborativeGuestMode
-                              ? guestSurface
-                              : Colors.transparent,
-                        ),
-                        child: SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: Icon(
-                            leadingIcon,
-                            size: 28,
-                            color: collaborativeMode
-                                ? sessionAccent
-                                : coverAccent,
+                  if (!showSharedControls)
+                    const SizedBox(width: 44)
+                  else
+                    Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: onPlayPause,
+                        customBorder: const CircleBorder(),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: collaborativeGuestMode
+                                ? guestSurface
+                                : Colors.transparent,
+                          ),
+                          child: SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: Icon(
+                              leadingIcon,
+                              size: 28,
+                              color: collaborativeMode
+                                  ? sessionAccent
+                                  : coverAccent,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
                   Expanded(
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
@@ -299,25 +181,31 @@ class MiniPlayerInterior extends StatelessWidget {
                       ),
                     ),
                   ),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: onTap,
-                    child: buildTrackCover(
-                      coverSource: track.coverBytes ?? track.coverFallbackPath,
-                      width: coverSize,
-                      height: coverSize,
-                      borderRadius: BorderRadius.circular(coverRadius),
-                      placeholder: Container(
-                        color: palette.accent.withValues(alpha: 0.8),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          Icons.music_note_rounded,
-                          color: Colors.white.withValues(alpha: 0.95),
-                          size: 26,
+                  if (!showSharedControls)
+                    const SizedBox(width: coverSize)
+                  else
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onTap,
+                      child: buildTrackCover(
+                        coverSource:
+                            playerCoverPalette?.cachedCoverFor(track) ??
+                            track.coverBytes ??
+                            track.coverFallbackPath,
+                        width: coverSize,
+                        height: coverSize,
+                        borderRadius: BorderRadius.circular(coverRadius),
+                        placeholder: Container(
+                          color: palette.accent.withValues(alpha: 0.8),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            Icons.music_note_rounded,
+                            color: Colors.white.withValues(alpha: 0.95),
+                            size: 26,
+                          ),
                         ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -325,14 +213,70 @@ class MiniPlayerInterior extends StatelessWidget {
         ],
       ),
     );
-
-    if (!useCoverPalette) return interior;
-
-    return ListenableBuilder(
-      listenable: playerCoverPalette!,
-      builder: (context, _) => interior,
-    );
   }
+}
+
+/// Keep the highlight anchored to the glass. Only its leading edge moves.
+/// Resizing blurred gradients on every audio tick makes the whole card pulse.
+class _MiniProgress extends CustomPainter {
+  _MiniProgress({
+    required this.position,
+    required this.duration,
+    required this.fallback,
+    required this.accent,
+    required this.isDark,
+    required this.opacity,
+  }) : super(repaint: position);
+  final ValueListenable<Duration>? position;
+  final Duration? duration;
+  final double fallback;
+  final Color accent;
+  final bool isDark;
+  final double opacity;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final ms = duration?.inMilliseconds ?? 0;
+    final value = position == null
+        ? fallback
+        : ms > 0
+        ? position!.value.inMilliseconds / ms
+        : 0.0;
+    final width = size.width * value.clamp(0.0, 1.0);
+    if (width <= 0 || size.isEmpty) return;
+    final glow = Color.lerp(
+      accent,
+      isDark ? Colors.white : Colors.black,
+      0.22,
+    )!;
+    final gradient = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [
+        glow.withValues(alpha: 0.36 * opacity),
+        accent.withValues(alpha: 0.22 * opacity),
+      ],
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, width, size.height),
+      Paint()..shader = gradient.createShader(Offset.zero & size),
+    );
+    if (width < size.width - 0.5) {
+      canvas.drawRect(
+        Rect.fromLTWH(width - 1, 0, 1, size.height),
+        Paint()..color = Colors.white.withValues(alpha: 0.4 * opacity),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MiniProgress old) =>
+      old.position != position ||
+      old.duration != duration ||
+      old.fallback != fallback ||
+      old.accent != accent ||
+      old.isDark != isDark ||
+      old.opacity != opacity;
 }
 
 /// «Летающий» мини-плеер над боттом-баром: подложка с прогрессом, название трека, обложка справа.
@@ -419,6 +363,7 @@ class FloatingMiniPlayer extends StatelessWidget {
               ),
               child: MiniPlayerInterior(
                 track: track,
+                playerCoverPalette: playerCoverPalette,
                 seeThroughChrome: seeThroughChrome,
                 trackProgress: trackProgress,
                 positionListenable: positionListenable,
@@ -460,7 +405,7 @@ class FloatingMiniPlayer extends StatelessWidget {
             crossfade: playerCoverPalette.shellCrossfade,
             isDark: isDark,
             borderRadius: BorderRadius.circular(radius),
-            blurSigma: seeThroughChrome ? AppGlass.blurSigma : 0,
+            blurSigma: AppGlass.blurSigma,
             blurOnly: seeThroughChrome,
             seeThrough: false,
             boxShadow: seeThroughChrome ? null : AppGlass.cardShadows(isDark),
@@ -564,8 +509,9 @@ class _MiniPlayerGesturesState extends State<_MiniPlayerGestures>
       if (!mounted) return;
       if (!horizontal && committed && action != null) action();
       if (!mounted) return;
-      if (horizontal && committed && action != null)
+      if (horizontal && committed && action != null) {
         _offset = Offset(-direction * 32, 0);
+      }
       _from = _offset;
       _to = Offset.zero;
       await _settle.forward(from: 0).orCancel;

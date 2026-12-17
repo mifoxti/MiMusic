@@ -64,9 +64,10 @@ class CollapsingProfileShell extends StatelessWidget {
     final collapsedHeight = kToolbarHeight + topPadding + 12;
 
     final hasMini = audioPlayerService?.currentTrack != null;
-    final bottomInset = hasMini
-        ? AppConstants.shellBottomInsetWithMiniPlayer
-        : AppConstants.shellBottomInset;
+    final bottomInset = MediaQuery.paddingOf(context).bottom +
+        (hasMini
+            ? AppConstants.shellBottomInsetWithMiniPlayer
+            : AppConstants.shellBottomInset);
 
     Widget scroll = CustomScrollView(
       controller: scrollController,

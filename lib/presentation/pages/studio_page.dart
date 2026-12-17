@@ -108,9 +108,10 @@ class _StudioPageState extends State<StudioPage> {
 
   double _listBottomPadding(BuildContext context) {
     final hasMini = widget.audioPlayerService.currentTrack != null;
-    var pad = hasMini
-        ? AppConstants.shellBottomInsetWithMiniPlayer
-        : AppConstants.shellBottomInset;
+    var pad = MediaQuery.paddingOf(context).bottom +
+        (hasMini
+            ? AppConstants.shellBottomInsetWithMiniPlayer
+            : AppConstants.shellBottomInset);
     if (FullPlayerVisibility.open.value) {
       pad += AppConstants.shellExtraInsetWithFullPlayer;
     }

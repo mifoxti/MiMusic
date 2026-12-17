@@ -435,7 +435,7 @@ class _SearchPageState extends State<SearchPage> {
                 if (_query.isEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 32, 24, 120),
+                      padding: const EdgeInsets.fromLTRB(24, 32, 24, 0),
                       child: Column(
                         children: [
                           Icon(
@@ -465,6 +465,14 @@ class _SearchPageState extends State<SearchPage> {
                   ..._buildMusicResultsSlivers(palette)
                 else
                   ..._buildPeopleResultsSlivers(palette),
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: MediaQuery.paddingOf(context).bottom +
+                        (widget.audioPlayerService.currentTrack == null
+                            ? AppConstants.shellBottomInset
+                            : AppConstants.shellBottomInsetWithMiniPlayer),
+                  ),
+                ),
               ],
             );
           },
@@ -525,7 +533,7 @@ class _SearchPageState extends State<SearchPage> {
       return [
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 40, 24, 120),
+            padding: const EdgeInsets.fromLTRB(24, 40, 24, 0),
             child: Center(
               child: Text(
                 context.t('search.peopleMinChars'),
@@ -548,7 +556,7 @@ class _SearchPageState extends State<SearchPage> {
       return [
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 40, 24, 120),
+            padding: const EdgeInsets.fromLTRB(24, 40, 24, 0),
             child: Center(
               child: Text(
                 context.t('search.notFound'),
@@ -688,7 +696,7 @@ class _SearchPageState extends State<SearchPage> {
       );
       children.add(
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 120),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
           sliver: SliverList(
             delegate: SliverChildBuilderDelegate((context, index) {
               final track = tracks[index];
@@ -720,8 +728,6 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
       );
-    } else if (albums.isNotEmpty) {
-      children.add(const SliverToBoxAdapter(child: SizedBox(height: 120)));
     }
 
     return children;
@@ -733,7 +739,7 @@ class _SearchPageState extends State<SearchPage> {
       return [
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 40, 24, 120),
+            padding: const EdgeInsets.fromLTRB(24, 40, 24, 0),
             child: Center(
               child: Text(
                 context.t('search.peopleMinChars'),
@@ -768,7 +774,7 @@ class _SearchPageState extends State<SearchPage> {
       children.add(
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 40, 24, 120),
+            padding: const EdgeInsets.fromLTRB(24, 40, 24, 0),
             child: Center(
               child: Text(
                 context.t('search.peopleSelfSnark'),
@@ -789,7 +795,7 @@ class _SearchPageState extends State<SearchPage> {
       children.add(
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 40, 24, 120),
+            padding: const EdgeInsets.fromLTRB(24, 40, 24, 0),
             child: Center(
               child: Text(
                 context.t('search.usersNotFound'),
@@ -806,7 +812,7 @@ class _SearchPageState extends State<SearchPage> {
     }
     children.add(
       SliverPadding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 120),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
         sliver: SliverList(
           delegate: SliverChildBuilderDelegate((context, index) {
             final friend = users[index];

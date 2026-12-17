@@ -533,9 +533,10 @@ class _HomePageState extends State<HomePage> {
     final recommendedTracks = _resolveRecommendedTracks(section);
     final topPadding = MediaQuery.paddingOf(context).top;
     final hasMiniPlayer = widget.audioPlayerService.currentTrack != null;
-    final bottomContentInset = hasMiniPlayer
-        ? AppConstants.shellBottomInsetWithMiniPlayer
-        : AppConstants.shellBottomInset;
+    final bottomContentInset = MediaQuery.paddingOf(context).bottom +
+        (hasMiniPlayer
+            ? AppConstants.shellBottomInsetWithMiniPlayer
+            : AppConstants.shellBottomInset);
     return Container(
       decoration: BoxDecoration(gradient: _homeGradient(palette)),
       child: CustomScrollView(

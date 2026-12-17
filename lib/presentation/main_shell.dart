@@ -94,6 +94,7 @@ class _MainShellState extends State<MainShell>
   final ValueNotifier<int> _homeCatalogReloadToken = ValueNotifier<int>(0);
 
   late final AnimationController _playerDockController;
+  final _scene = SnapshotController();
   final ShellSettingsRouteObserver _settingsRouteObserver =
       ShellSettingsRouteObserver();
   StreamSubscription<NotificationIntent>? _notificationIntentSub;
@@ -123,6 +124,8 @@ class _MainShellState extends State<MainShell>
   }
 
   void _onPlayerDockStatus(AnimationStatus status) {
+    _scene.allowSnapshotting =
+        status == AnimationStatus.forward || status == AnimationStatus.reverse;
     if (status == AnimationStatus.dismissed) {
       _fullPlayerSessionActive = false;
     }
@@ -169,7 +172,7 @@ class _MainShellState extends State<MainShell>
       vsync: this,
       duration: const Duration(milliseconds: 560),
     );
-    _playerDockController.addListener(_syncFullPlayerVisibility);
+
     _playerDockController.addStatusListener(_onPlayerDockStatus);
     PlayerDockHost.register(
       expand: _expandPlayerDock,
@@ -204,11 +207,11 @@ class _MainShellState extends State<MainShell>
     }
     _serverNotifPollInFlight = true;
     try {
-    final acc = await AuthSessionStore.readAccount();
-    if (acc == null || acc.sessionToken.trim().isEmpty) return;
-    final userId = acc.userId;
-    if (userId == null) return;
-    final prefs = await SharedPreferences.getInstance();
+      final acc = await AuthSessionStore.readAccount();
+      if (acc == null || acc.sessionToken.trim().isEmpty) return;
+      final userId = acc.userId;
+      if (userId == null) return;
+      final prefs = await SharedPreferences.getInstance();
       final friendKey = 'mimusic_last_friend_push_notif_id_$userId';
       final adminKey = 'mimusic_last_admin_push_notif_id_$userId';
       var lastFriendShown = prefs.getInt(friendKey) ?? 0;
@@ -303,9 +306,10 @@ class _MainShellState extends State<MainShell>
       _onListeningRoomSessionChanged,
     );
     widget.audioPlayerService.removeListener(_onAudioServiceChanged);
-    _playerDockController.removeListener(_syncFullPlayerVisibility);
+
     _playerDockController.removeStatusListener(_onPlayerDockStatus);
     _playerDockController.dispose();
+    _scene.dispose();
     _notificationIntentSub?.cancel();
     _serverNotifPollTimer?.cancel();
     _homeCatalogReloadToken.dispose();
@@ -541,6 +545,7 @@ class _MainShellState extends State<MainShell>
   @override
   Widget build(BuildContext context) {
     final palette = AppPaletteExtension.of(context).palette;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return Container(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -560,77 +565,71 @@ class _MainShellState extends State<MainShell>
           onPopInvokedWithResult: _onPopInvokedWithResult,
           child: SafeArea(
             top: false,
+            bottom: false,
             child: Stack(
               clipBehavior: Clip.hardEdge,
               children: [
                 Positioned.fill(
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: NavigatorPopHandler(
-                          onPopWithResult: (_) {
-                            // Единая последовательность back:
-                            // 1) свернуть полный плеер, 2) pop вложенного Navigator, 3) выход.
-                            unawaited(_handleBackSequence());
-                          },
-                          child: Navigator(
-                            key: _navigatorKey,
-                            observers: [_settingsRouteObserver],
-                            initialRoute: _ShellRoutes.tabs,
-                            onGenerateRoute: (settings) {
-                              if (settings.name == _ShellRoutes.tabs) {
-                                return ShellMaterialPageRoute<void>(
-                                  builder: (_) => _TabsView(
-                                    selectedIndex: _selectedIndex,
-                                    onTabTap: _onBottomNavTap,
-                                    homeCatalogReloadToken:
-                                        _homeCatalogReloadToken,
-                                    getHomeSectionUseCase:
-                                        widget.getHomeSectionUseCase,
-                                    audioPlayerService:
-                                        widget.audioPlayerService,
-                                    listeningHistoryRepository:
-                                        widget.listeningHistoryRepository,
-                                    playlistsRepository:
-                                        widget.playlistsRepository,
-                                    themeMode: widget.themeMode,
-                                    onThemeChanged: widget.onThemeChanged,
-                                    onLanguageChanged: widget.onLanguageChanged,
-                                    onShellSettingsReload:
-                                        widget.onShellSettingsReload,
-                                    settingsRepository:
-                                        widget.settingsRepository,
-                                    initialSettings: widget.initialSettings,
-                                    settingsDisplayGeneration:
-                                        widget.settingsDisplayGeneration,
-                                    homeScrollController: _homeScrollController,
-                                    searchScrollController:
-                                        _searchScrollController,
-                                    profileScrollController:
-                                        _profileScrollController,
-                                  ),
-                                  settings: const RouteSettings(
-                                    name: _ShellRoutes.tabs,
-                                  ),
-                                );
-                              }
-                              if (settings.name == _ShellRoutes.favorites) {
-                                return ShellMaterialPageRoute<void>(
-                                  builder: (_) => FavoritesPage(
-                                    audioPlayerService:
-                                        widget.audioPlayerService,
-                                  ),
-                                  settings: const RouteSettings(
-                                    name: _ShellRoutes.favorites,
-                                  ),
-                                );
-                              }
-                              return null;
-                            },
-                          ),
-                        ),
+                  child: SnapshotWidget(
+                    controller: _scene,
+                    autoresize: true,
+                    mode: SnapshotMode.permissive,
+                    child: NavigatorPopHandler(
+                      onPopWithResult: (_) {
+                        // Единая последовательность back:
+                        // 1) свернуть полный плеер, 2) pop вложенного Navigator, 3) выход.
+                        unawaited(_handleBackSequence());
+                      },
+                      child: Navigator(
+                        key: _navigatorKey,
+                        observers: [_settingsRouteObserver],
+                        initialRoute: _ShellRoutes.tabs,
+                        onGenerateRoute: (settings) {
+                          if (settings.name == _ShellRoutes.tabs) {
+                            return ShellMaterialPageRoute<void>(
+                              builder: (_) => _TabsView(
+                                selectedIndex: _selectedIndex,
+                                onTabTap: _onBottomNavTap,
+                                homeCatalogReloadToken: _homeCatalogReloadToken,
+                                getHomeSectionUseCase:
+                                    widget.getHomeSectionUseCase,
+                                audioPlayerService: widget.audioPlayerService,
+                                listeningHistoryRepository:
+                                    widget.listeningHistoryRepository,
+                                playlistsRepository: widget.playlistsRepository,
+                                themeMode: widget.themeMode,
+                                onThemeChanged: widget.onThemeChanged,
+                                onLanguageChanged: widget.onLanguageChanged,
+                                onShellSettingsReload:
+                                    widget.onShellSettingsReload,
+                                settingsRepository: widget.settingsRepository,
+                                initialSettings: widget.initialSettings,
+                                settingsDisplayGeneration:
+                                    widget.settingsDisplayGeneration,
+                                homeScrollController: _homeScrollController,
+                                searchScrollController: _searchScrollController,
+                                profileScrollController:
+                                    _profileScrollController,
+                              ),
+                              settings: const RouteSettings(
+                                name: _ShellRoutes.tabs,
+                              ),
+                            );
+                          }
+                          if (settings.name == _ShellRoutes.favorites) {
+                            return ShellMaterialPageRoute<void>(
+                              builder: (_) => FavoritesPage(
+                                audioPlayerService: widget.audioPlayerService,
+                              ),
+                              settings: const RouteSettings(
+                                name: _ShellRoutes.favorites,
+                              ),
+                            );
+                          }
+                          return null;
+                        },
                       ),
-                    ],
+                    ),
                   ),
                 ),
                 Positioned.fill(
@@ -653,7 +652,7 @@ class _MainShellState extends State<MainShell>
                             Positioned(
                               left: 0,
                               right: 0,
-                              bottom: 0,
+                              bottom: bottomInset,
                               child: ValueListenableBuilder<bool>(
                                 valueListenable:
                                     ShellChromeVisibility.seeThroughOverlay,
@@ -699,7 +698,7 @@ class _MainShellState extends State<MainShell>
                             Positioned(
                               left: 0,
                               right: 0,
-                              bottom: 0,
+                              bottom: bottomInset,
                               child: ClipRect(
                                 clipBehavior: Clip.hardEdge,
                                 child: Transform.translate(
@@ -745,8 +744,7 @@ class _MainShellState extends State<MainShell>
                                                 isPlaying: widget
                                                     .audioPlayerService
                                                     .isPlaying,
-                                                collaborativeMode:
-                                                    room.active,
+                                                collaborativeMode: room.active,
                                                 collaborativeGuestMode:
                                                     room.active && !room.isHost,
                                                 guestLocalPauseActive: widget
@@ -767,19 +765,19 @@ class _MainShellState extends State<MainShell>
                                                         !room.canControlSkip
                                                     ? null
                                                     : () => unawaited(
-                                                          widget
-                                                              .audioPlayerService
-                                                              .skipToNext(),
-                                                        ),
+                                                        widget
+                                                            .audioPlayerService
+                                                            .skipToNext(),
+                                                      ),
                                                 onPrevious:
                                                     room.active &&
                                                         !room.canControlSkip
                                                     ? null
                                                     : () => unawaited(
-                                                          widget
-                                                              .audioPlayerService
-                                                              .skipToPrevious(),
-                                                        ),
+                                                        widget
+                                                            .audioPlayerService
+                                                            .skipToPrevious(),
+                                                      ),
                                                 onDismiss: () {
                                                   if (room.active) room.end();
                                                   unawaited(
@@ -921,8 +919,6 @@ class _BottomNavBar extends StatelessWidget {
     final glassTint = AppGlass.tint(isDark);
     final borderGlass = AppGlass.border(isDark);
 
-    // Нижний inset уже даёт внешний SafeArea у [MainShell]; второй SafeArea
-    // удваивал отступ и ломал совпадение с [collapsedMiniRectInOverlay] в доке.
     final barChild = seeThroughChrome
         ? AppGlass.blurredTintLayerWithSigma(
             sigma: AppGlass.blurSigma,

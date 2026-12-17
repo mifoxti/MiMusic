@@ -334,9 +334,10 @@ class _FavoritesPageState extends State<FavoritesPage> {
               );
             }
             final hasMiniPlayer = widget.audioPlayerService.currentTrack != null;
-            final bottomContentInset = hasMiniPlayer
-                ? AppConstants.shellBottomInsetWithMiniPlayer
-                : AppConstants.shellBottomInset;
+            final bottomContentInset = MediaQuery.paddingOf(context).bottom +
+                (hasMiniPlayer
+                    ? AppConstants.shellBottomInsetWithMiniPlayer
+                    : AppConstants.shellBottomInset);
             return CustomScrollView(
               slivers: [
                 SliverToBoxAdapter(

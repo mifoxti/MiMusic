@@ -1347,9 +1347,10 @@ class _ThoughtsPageState extends State<ThoughtsPage> {
                 listenable: widget.audioPlayerService!,
                 builder: (context, _) {
             final hasMiniPlayer = widget.audioPlayerService?.currentTrack != null;
-            final fabBottomInset = hasMiniPlayer
-                ? AppConstants.shellBottomInsetWithMiniPlayer
-                : AppConstants.shellBottomInset;
+            final fabBottomInset = MediaQuery.paddingOf(context).bottom +
+                (hasMiniPlayer
+                    ? AppConstants.shellBottomInsetWithMiniPlayer
+                    : AppConstants.shellBottomInset);
             return _ThoughtsScaffoldBody(
               palette: palette,
               items: items,

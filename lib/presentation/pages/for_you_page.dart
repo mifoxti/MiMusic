@@ -165,9 +165,10 @@ class _ForYouPageState extends State<ForYouPage> {
               );
             }
             final hasMiniPlayer = widget.audioPlayerService.currentTrack != null;
-            final bottomContentInset = hasMiniPlayer
-                ? AppConstants.shellBottomInsetWithMiniPlayer
-                : AppConstants.shellBottomInset;
+            final bottomContentInset = MediaQuery.paddingOf(context).bottom +
+                (hasMiniPlayer
+                    ? AppConstants.shellBottomInsetWithMiniPlayer
+                    : AppConstants.shellBottomInset);
 
             return RefreshIndicator(
               onRefresh: _load,

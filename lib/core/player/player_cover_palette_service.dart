@@ -51,6 +51,11 @@ class PlayerCoverPaletteService extends ChangeNotifier {
   /// Совместимость: активная обложка нижнего слоя.
   Uint8List? get coverBytes => shellBackCover;
 
+  /// Reuse the current track's decoded source when the dock changes widgets.
+  /// The fading artwork can still belong to the previous track.
+  Uint8List? cachedCoverFor(Track track) =>
+      track.coverBytes ?? _coverBytesCache[coverPaletteCacheKey(track)];
+
   void attach(AudioPlayerService audio) {
     _audio?.removeListener(_onAudioChanged);
     _audio = audio;

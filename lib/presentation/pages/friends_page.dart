@@ -190,9 +190,10 @@ class _FriendsPageState extends State<FriendsPage> {
   Widget build(BuildContext context) {
     final palette = AppPaletteExtension.of(context).palette;
     final hasMiniPlayer = widget.audioPlayerService.currentTrack != null;
-    final bottomInset = hasMiniPlayer
-        ? AppConstants.shellBottomInsetWithMiniPlayer
-        : AppConstants.shellBottomInset;
+    final bottomInset = MediaQuery.paddingOf(context).bottom +
+        (hasMiniPlayer
+            ? AppConstants.shellBottomInsetWithMiniPlayer
+            : AppConstants.shellBottomInset);
 
     return Container(
       decoration: BoxDecoration(
