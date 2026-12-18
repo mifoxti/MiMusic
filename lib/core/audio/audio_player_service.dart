@@ -86,7 +86,7 @@ class AudioPlayerService extends ChangeNotifier {
   bool get engineIsPlaying => _handler.playbackState.value.playing;
 
   /// Позиция из audio_service (актуальнее UI-кэша сразу после seek/skip).
-  Duration get enginePosition => _handler.playbackState.value.updatePosition;
+  Duration get enginePosition => _handler.enginePosition;
   bool get guestLocalPauseActive => _guestLocalPauseActive;
   Duration get position => _position;
   ValueListenable<Duration> get positionListenable => _positionNotifier;
@@ -530,7 +530,6 @@ class AudioPlayerService extends ChangeNotifier {
 
   Future<void> _runColistenTogglePlayPause(ListeningRoomSession room) async {
     if (!room.active || !room.canControlPause) return;
-    ColistenController.instance.onGuestManualPlayPauseToggle(this);
     // UI-намерение (_isPlaying), не engineIsPlaying: после pause движок часто
     // ещё «playing», и повторный tap инвертирует команду на сервер.
     final willPlay = !_isPlaying;
@@ -543,10 +542,7 @@ class AudioPlayerService extends ChangeNotifier {
         playing: willPlay,
       );
     } else {
-      ColistenController.instance.sendGuestPlayPauseCommand(
-        this,
-        playing: willPlay,
-      );
+      ColistenController.instance.sendGuestPlayPauseCommand(playing: willPlay);
     }
     // ExoPlayer play/pause на части Android зависает — не блокируем UI-очередь.
     unawaited(_syncColistenEnginePlayPause(willPlay));
@@ -629,6 +625,10 @@ class AudioPlayerService extends ChangeNotifier {
     final room = ListeningRoomSession.instance;
     if (room.active && !room.canControlSeek) return;
     final positionSeconds = position.inMilliseconds / 1000.0;
+    if (room.active && !room.isHost) {
+      ColistenController.instance.sendGuestSeek(positionSeconds);
+      return;
+    }
     if (room.active && room.canControlSeek) {
       ColistenController.instance.pushHostTransportState(
         this,
@@ -719,6 +719,10 @@ class AudioPlayerService extends ChangeNotifier {
   Future<void> skipToNext() async {
     final room = ListeningRoomSession.instance;
     if (room.active && !room.canControlSkip) return;
+    if (room.active && !room.isHost) {
+      ColistenController.instance.sendGuestSkip(this, 1);
+      return;
+    }
     final pathBefore = currentPlayablePath;
     await _handler.skipToNext();
     if (room.active && room.canControlSkip) {
@@ -734,6 +738,10 @@ class AudioPlayerService extends ChangeNotifier {
   Future<void> skipToPrevious() async {
     final room = ListeningRoomSession.instance;
     if (room.active && !room.canControlSkip) return;
+    if (room.active && !room.isHost) {
+      ColistenController.instance.sendGuestSkip(this, -1);
+      return;
+    }
     final pathBefore = currentPlayablePath;
     await _handler.skipToPrevious();
     if (room.active && room.canControlSkip) {
@@ -781,8 +789,9 @@ class AudioPlayerService extends ChangeNotifier {
       );
       if (_disposed ||
           (_likeRevisions[path] ?? 0) != revision ||
-          _pendingLikeChanges.contains(path))
+          _pendingLikeChanges.contains(path)) {
         return;
+      }
       await _handler.customAction('setLikePath', {
         'path': path,
         'liked': liked,

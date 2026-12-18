@@ -15,6 +15,7 @@ import '../network/friends_api.dart';
 import '../network/tracks_api.dart';
 import '../audio/local_tracks.dart';
 import 'listening_room_session.dart';
+import 'room_clock.dart';
 
 /// WebSocket Colisten: гость подстраивает плеер под состояние комнаты, хост пушит seek/track/play.
 class ColistenController {
@@ -35,8 +36,6 @@ class ColistenController {
   Map<String, dynamic>? _guestPendingApplyState;
   int _guestPendingApplyGeneration = 0;
   bool? _guestLastKnownPlaying;
-  Timer? _guestSnapshotTimer;
-  void Function()? _hostListener;
   AudioPlayerService? _hostAudio;
   StreamSubscription<AudioTransportEvent>? _transportSubscription;
   final String _senderSessionId = DateTime.now().microsecondsSinceEpoch.toString();
@@ -57,25 +56,19 @@ class ColistenController {
   int _hostLastWsSyncAtMs = 0;
   int _hostLastPlayPausePushAtMs = 0;
   bool? _hostLastPlayPausePushedPlaying;
-  /// Макс. «догон» позиции гостя по wallClock (без экстраполяции гость убегает вперёд).
-  static const int _guestMaxLeadMs = 350;
-  static const int _guestNetworkLatencyMs = 200;
-  static const int _guestWsSnapshotSilenceMs = 20000;
   static const int _guestPollIntervalMs = 800;
-  static const int _guestPollWsSilenceMs = 1200;
-  static const int _guestForcedRestSyncMs = 1500;
+  // A healthy host publishes every 2–2.5 seconds. Only poll as fallback.
+  static const int _guestPollWsSilenceMs = 3500;
+  bool _guestPollInFlight = false;
   bool _guestBootstrapComplete = false;
   Map<String, dynamic>? _guestCoalescedState;
   bool _guestCoalesceFlushScheduled = false;
-  Timer? _guestForcedRestTimer;
   Map<String, dynamic>? _guestPendingInitialState;
   int _guestPendingInitialVersion = 0;
   final List<String> _guestWsBootstrapBuffer = <String>[];
   bool _guestWsBootstrapDone = false;
   Future<void> _guestWsApplyChain = Future<void>.value();
   Future<void> _guestTransportApplyChain = Future<void>.value();
-  Future<void> _guestPlayPauseChain = Future<void>.value();
-  Object? _guestSeekToken;
   Map<String, dynamic>? _guestPendingTransportState;
   int _guestPendingTransportVer = 0;
   int _guestPendingTransportGeneration = 0;
@@ -86,18 +79,13 @@ class ColistenController {
   int _hostAppliedRoomVersion = 0;
   int _hostOutboundBlockers = 0;
   int _hostSuppressOutboundUntilMs = 0;
-  int _hostListenerMutedUntilMs = 0;
-  Timer? _hostRestDebounceTimer;
   Map<String, dynamic>? _hostRestDebouncePayload;
   AudioPlayerService? _hostRestDebounceAudio;
   Timer? _hostControlRestTimer;
   int _hostControlRestSerial = 0;
   int _guestLastWsStateAtMs = 0;
-  int _guestHostPausedAtMs = 0;
-  int _guestWsConnectedAtMs = 0;
   Future<void> _hostWsApplyChain = Future<void>.value();
   Future<void> _hostRemoteCommandChain = Future<void>.value();
-  int _hostRemoteCommandSerial = 0;
   int _hostLocalActionSerial = 0;
   Map<String, dynamic>? _hostRemoteAuthoritativeOverride;
   int _hostRemoteAuthoritativeOverrideUntilMs = 0;
@@ -109,20 +97,9 @@ class ColistenController {
   int _guestLastSeenVersion = 0;
   int _guestAppliedVersion = 0;
   int _guestLastControlSeq = 0;
-  double _guestTargetPositionSeconds = 0;
-  bool _guestTargetPlaying = false;
-  int _guestTargetAnchorLocalMs = 0;
   bool _guestNeedsInitialHardSync = false;
-  bool _guestNeedsFirstRealtimeHardSync = false;
   Completer<void>? _guestFirstRealtimeStateCompleter;
-  int _lastGuestPlayPauseCommandAtMs = 0;
-  int _lastGuestPlayPauseCommandPositionMs = 0;
-  bool? _lastGuestPlayPauseCommandPlaying;
-  bool? _guestPendingPlayPausePlaying;
-  int _guestPendingPlayPauseUntilMs = 0;
-  int _guestCommandSerial = 0;
   String? _guestLastAppliedPlaybackSig;
-  double? _guestLastTransportPositionSeconds;
   bool? _guestLastKnownShuffleEnabled;
   String? _guestLastKnownRepeatMode;
   String? _roomId;
@@ -163,16 +140,8 @@ class ColistenController {
     Map<String, dynamic> j,
     AudioPlayerService audio,
   ) {
-    final playing = j['playing'] as bool? ?? false;
-    if (_guestServerPlayingChanged(playing)) return true;
     if (_guestNeedsTrackReload(j, audio)) return true;
-    final pos =
-        ((j['positionSeconds'] as num?) ?? (j['position'] as num?))
-            ?.toDouble() ??
-        0;
-    final lastPos = _guestLastTransportPositionSeconds;
-    if (lastPos == null) return true;
-    return (lastPos - pos).abs() >= 0.2;
+    return _guestNeedsTransportSync(j, audio);
   }
 
   bool _guestMetadataChanged(Map<String, dynamic> j) {
@@ -225,16 +194,10 @@ class ColistenController {
     AudioPlayerService audio,
   ) {
     final playing = j['playing'] as bool? ?? false;
-    if (_guestServerPlayingChanged(playing)) return true;
-    if (!_guestEngineMatchesServer(playing, audio)) return true;
-    final pos =
-        ((j['positionSeconds'] as num?) ?? (j['position'] as num?))
-            ?.toDouble() ??
-        0;
-    final lastPos = _guestLastTransportPositionSeconds;
-    if (lastPos != null && (lastPos - pos).abs() >= 0.2) return true;
-    return _guestControlSeqAdvanced(j) &&
-        _guestTransportFieldsChanged(j, audio);
+    if (_guestOutOfSyncWithServer(playing, audio)) return true;
+    final target = (_guestSyncPositionSeconds(j) * 1000).round();
+    return (audio.enginePosition.inMilliseconds - target).abs() >=
+        RoomClock.toleranceMs(playing);
   }
 
   void _resetGuestTransportPending() {
@@ -243,26 +206,9 @@ class ColistenController {
     _guestPendingTransportGeneration = 0;
     _guestPendingTransportAudio = null;
     _guestTransportDrainQueued = false;
-    _guestPlayPauseChain = Future<void>.value();
-    _guestSeekToken = null;
   }
 
   static const Duration _guestEngineOpTimeout = Duration(seconds: 2);
-
-  Future<void> _runGuestPlayPause(Future<void> Function() op) {
-    final scheduled = _guestPlayPauseChain.then((_) async {
-      if (_isHost || !ListeningRoomSession.instance.active) return;
-      try {
-        await op().timeout(_guestEngineOpTimeout);
-      } on TimeoutException {
-        _log('guest playpause sync timeout room=$_roomId');
-      }
-    });
-    _guestPlayPauseChain = scheduled.catchError((Object e) {
-      _log('guest playpause sync error room=$_roomId error=$e');
-    });
-    return scheduled;
-  }
 
   Future<void> _guestTransportEngineOp(
     Future<void> Function() op, {
@@ -275,27 +221,6 @@ class ColistenController {
     } catch (e) {
       _log('guest transport $label error room=$_roomId error=$e');
     }
-  }
-
-  /// Только последний seek; не ждём предыдущий (длинный seek не блокирует resume).
-  Future<void> _runGuestSeek(Future<void> Function() op) {
-    final token = Object();
-    _guestSeekToken = token;
-    return Future<void>(() async {
-      if (_isHost || !ListeningRoomSession.instance.active) return;
-      if (_guestSeekToken != token) return;
-      try {
-        await op().timeout(const Duration(seconds: 3));
-      } on TimeoutException {
-        if (_guestSeekToken == token) {
-          _log('guest seek timeout room=$_roomId');
-        }
-      } catch (e) {
-        if (_guestSeekToken == token) {
-          _log('guest seek sync error room=$_roomId error=$e');
-        }
-      }
-    });
   }
 
   Future<void> _guestApplyPlayPauseIntent(
@@ -378,7 +303,7 @@ class ColistenController {
       _guestLastKnownPlaying = serverPlaying;
       return;
     }
-    final target = Duration(milliseconds: audio.position.inMilliseconds);
+    final target = Duration(milliseconds: audio.enginePosition.inMilliseconds);
     if (serverPlaying) {
       await _guestApplyPlayPauseIntent(
         audio,
@@ -387,7 +312,6 @@ class ColistenController {
       );
     } else {
       await audio.pauseFromRoomSync();
-      _guestHostPausedAtMs = DateTime.now().millisecondsSinceEpoch;
     }
     if (_guestEngineMatchesServer(serverPlaying, audio)) {
       _guestLastKnownPlaying = serverPlaying;
@@ -422,29 +346,67 @@ class ColistenController {
 
   bool get isConnected => _channel != null;
 
-  Future<void> disconnect() async {
+  RoomClock _roomClock = RoomClock();
+  Timer? _pingTimer;
+
+  void _startClockSync(int generation) {
+    if (_connectionGeneration != generation) return;
+    void ping() => _sink(jsonEncode({
+      'type': 'ping',
+      'clientTimeMs': DateTime.now().millisecondsSinceEpoch,
+    }));
+    ping();
+    _pingTimer?.cancel();
+    _pingTimer = Timer.periodic(const Duration(seconds: 10), (_) => ping());
+  }
+
+  bool _handleConnectionEvent(
+    String raw,
+    AudioPlayerService audio,
+    int generation,
+  ) {
+    if (generation != _connectionGeneration) return true;
+    try {
+      final message = jsonDecode(raw);
+      if (message is! Map<String, dynamic>) return true;
+      _roomClock.observe(message);
+      final type = message['type'];
+      if (type == 'pong') return true;
+      final cause = switch (type) {
+        'replaced' => ListeningRoomEndCause.replaced,
+        'room_left' || 'room_closed' => ListeningRoomEndCause.hostEnded,
+        'kicked' => ListeningRoomEndCause.kicked,
+        _ => null,
+      };
+      if (cause == null) return false;
+      ListeningRoomSession.instance.end(cause: cause);
+      unawaited(audio.forceLocalPause());
+      return true;
+    } on FormatException {
+      return true;
+    }
+  }
+
+  Future<void> disconnect({bool notifyServer = false}) async {
+    if (notifyServer) _sink(jsonEncode({'type': 'leave'}));
+    _pingTimer?.cancel();
+    _pingTimer = null;
+    _roomClock = RoomClock();
     _hostTimer?.cancel();
     _hostTimer = null;
     _hostSnapshotTimer?.cancel();
     _hostSnapshotTimer = null;
     _guestPollTimer?.cancel();
     _guestPollTimer = null;
-    _guestForcedRestTimer?.cancel();
-    _guestForcedRestTimer = null;
+    _guestPollInFlight = false;
     _guestCoalescedState = null;
     _guestCoalesceFlushScheduled = false;
     _resetGuestTransportPending();
     _guestApplyDebounceTimer?.cancel();
     _guestApplyDebounceTimer = null;
     _guestPendingApplyState = null;
-    _guestSnapshotTimer?.cancel();
-    _guestSnapshotTimer = null;
-    if (_hostListener != null && _hostAudio != null) {
-      _hostAudio!.removeListener(_hostListener!);
-    }
-    _hostListener = null;
     _hostAudio = null;
-    await _transportSubscription?.cancel();
+    final transport = _transportSubscription;
     _transportSubscription = null;
     _pendingHostControlCommandId = null;
     _hostRestSyncInFlight = false;
@@ -456,50 +418,29 @@ class ColistenController {
     _hostAppliedRoomVersion = 0;
     _hostOutboundBlockers = 0;
     _hostSuppressOutboundUntilMs = 0;
-    _hostListenerMutedUntilMs = 0;
-    _hostRestDebounceTimer?.cancel();
-    _hostRestDebounceTimer = null;
     _hostRestDebouncePayload = null;
     _hostRestDebounceAudio = null;
     _hostControlRestTimer?.cancel();
     _hostControlRestTimer = null;
     _hostControlRestSerial = 0;
     _guestLastWsStateAtMs = 0;
-    _guestHostPausedAtMs = 0;
-    _guestWsConnectedAtMs = 0;
     _hostWsApplyChain = Future<void>.value();
     _hostRemoteCommandChain = Future<void>.value();
-    _hostRemoteCommandSerial = 0;
     _hostLocalActionSerial = 0;
     _hostRemoteAuthoritativeOverride = null;
     _hostRemoteAuthoritativeOverrideUntilMs = 0;
     _connectionGeneration++;
-    try {
-      await _sub?.cancel().timeout(const Duration(seconds: 2));
-    } catch (_) {}
+    final sub = _sub;
+    final channel = _channel;
     _sub = null;
-    try {
-      await _channel?.sink.close().timeout(const Duration(seconds: 2));
-    } catch (_) {}
     _channel = null;
     _isHost = false;
     _guestLastSeenVersion = 0;
     _guestAppliedVersion = 0;
     _guestLastControlSeq = 0;
-    _guestTargetPositionSeconds = 0;
-    _guestTargetPlaying = false;
-    _guestTargetAnchorLocalMs = 0;
     _guestNeedsInitialHardSync = false;
-    _guestNeedsFirstRealtimeHardSync = false;
     _guestFirstRealtimeStateCompleter = null;
-    _lastGuestPlayPauseCommandAtMs = 0;
-    _lastGuestPlayPauseCommandPositionMs = 0;
-    _lastGuestPlayPauseCommandPlaying = null;
-    _guestPendingPlayPausePlaying = null;
-    _guestPendingPlayPauseUntilMs = 0;
-    _guestCommandSerial = 0;
     _guestLastAppliedPlaybackSig = null;
-    _guestLastTransportPositionSeconds = null;
     _guestLastKnownShuffleEnabled = null;
     _guestLastKnownRepeatMode = null;
     _guestLastKnownPlaying = null;
@@ -517,6 +458,13 @@ class ColistenController {
     _participantNameCache.clear();
     _localTrackCacheByAssetPath = null;
     ListeningRoomSession.instance.setJoining(false);
+    try {
+      await channel?.sink.close().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    try {
+      await sub?.cancel().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    await transport?.cancel();
   }
 
   Future<void> connectGuest({
@@ -557,13 +505,13 @@ class ColistenController {
     if (!ListeningRoomSession.instance.active) return;
     final generation = _connectionGeneration;
     final acc = await AuthSessionStore.readAccount();
+    if (generation != _connectionGeneration) return;
     final token = acc?.sessionToken.trim() ?? '';
     if (token.isEmpty) throw StateError('Not logged in');
     _isHost = false;
     _roomId = roomId;
     _guestLastSeenVersion = 0;
     _guestNeedsInitialHardSync = true;
-    _guestNeedsFirstRealtimeHardSync = true;
     _guestFirstRealtimeStateCompleter = Completer<void>();
     ListeningRoomSession.instance.setJoining(true);
     _log('guest connect start room=$roomId gen=$generation');
@@ -574,7 +522,6 @@ class ColistenController {
     _guestWsBootstrapBuffer.clear();
     final uri = Uri.parse(wsUrl(roomId, token));
     _channel = WebSocketChannel.connect(uri);
-    _guestWsConnectedAtMs = DateTime.now().millisecondsSinceEpoch;
     // Подписка до ready: иначе теряем snapshot сразу после join на сервере.
     _sub = _channel!.stream.listen(
       (raw) {
@@ -582,6 +529,7 @@ class ColistenController {
           _log('guest ws recv non-string room=$roomId type=${raw.runtimeType}');
           return;
         }
+        if (_handleConnectionEvent(raw, audio, generation)) return;
         if (!_guestWsBootstrapDone) {
           _bufferGuestWsDuringBootstrap(raw, roomId);
           return;
@@ -590,7 +538,7 @@ class ColistenController {
       },
       onError: (Object e, StackTrace st) {
         _log('guest ws error room=$roomId error=$e');
-        _scheduleGuestWsReconnect(roomId, audio, generation);
+        // onDone owns reconnect, including after a stream error.
       },
       onDone: () {
         _log('guest ws done room=$roomId');
@@ -600,6 +548,7 @@ class ColistenController {
     );
     try {
       await _channel!.ready.timeout(const Duration(seconds: 10));
+      _startClockSync(generation);
       _log('guest ws ready room=$roomId');
     } catch (e) {
       _log('guest ws ready timeout room=$roomId error=$e');
@@ -796,13 +745,6 @@ class ColistenController {
         unawaited(_guestPollRoomState(roomId, audio, generation));
       },
     );
-    _guestForcedRestTimer?.cancel();
-    _guestForcedRestTimer = Timer.periodic(
-      const Duration(milliseconds: _guestForcedRestSyncMs),
-      (_) {
-        unawaited(_guestForcedRestSync(roomId, audio, generation));
-      },
-    );
   }
 
   void _runGuestBootstrapApply({
@@ -827,40 +769,38 @@ class ColistenController {
       } catch (e) {
         _log('guest bootstrap apply error room=$roomId label=$label error=$e');
       } finally {
-        if (_connectionGeneration != generation) {
+        if (_connectionGeneration == generation) {
           _guestBootstrapApplyInFlight = false;
-          return;
-        }
-        _guestBootstrapApplyInFlight = false;
-        final deferred = _guestDeferredRoomState;
-        _guestDeferredRoomState = null;
-        if (deferred != null) {
-          _log(
-            'guest bootstrap flush deferred room=$roomId v=${_stateVersionFromJson(deferred)}',
+          final deferred = _guestDeferredRoomState;
+          _guestDeferredRoomState = null;
+          if (deferred != null) {
+            _log(
+              'guest bootstrap flush deferred room=$roomId v=${_stateVersionFromJson(deferred)}',
+            );
+            _enqueueGuestApply(
+              generation,
+              () => _applyGuestStateFromWire(
+                deferred,
+                audio,
+                generation: generation,
+              ),
+              debugLabel: 'deferred-after-bootstrap',
+            );
+          }
+          _onGuestBootstrapReady(
+            roomId: roomId,
+            audio: audio,
+            generation: generation,
           );
-          _enqueueGuestApply(
-            generation,
-            () => _applyGuestStateFromWire(
-              deferred,
+          unawaited(
+            _guestPollRoomState(
+              roomId,
               audio,
-              generation: generation,
+              generation,
+              forceApply: true,
             ),
-            debugLabel: 'deferred-after-bootstrap',
           );
         }
-        _onGuestBootstrapReady(
-          roomId: roomId,
-          audio: audio,
-          generation: generation,
-        );
-        unawaited(
-          _guestPollRoomState(
-            roomId,
-            audio,
-            generation,
-            forceApply: true,
-          ),
-        );
       }
     }());
   }
@@ -888,21 +828,23 @@ class ColistenController {
         try {
           final acc = await AuthSessionStore.readAccount();
           final token = acc?.sessionToken.trim() ?? '';
-          if (token.isEmpty) return;
+          if (token.isEmpty || generation != _connectionGeneration) return;
           try {
             await _sub?.cancel();
           } catch (_) {}
+          if (generation != _connectionGeneration) return;
           _sub = null;
           try {
             await _channel?.sink.close();
           } catch (_) {}
+          if (generation != _connectionGeneration) return;
           _channel = null;
           final uri = Uri.parse(wsUrl(roomId, token));
           _channel = WebSocketChannel.connect(uri);
-          _guestWsConnectedAtMs = DateTime.now().millisecondsSinceEpoch;
           _sub = _channel!.stream.listen(
             (raw) {
               if (raw is! String) return;
+              if (_handleConnectionEvent(raw, audio, generation)) return;
               _enqueueGuestWsMessage(raw, audio, generation);
             },
             onError: (Object e, StackTrace st) {
@@ -910,10 +852,12 @@ class ColistenController {
             },
             onDone: () {
               _log('guest ws reconnect done room=$roomId');
+              unawaited(_onGuestWebSocketClosed(roomId, audio, generation));
             },
             cancelOnError: false,
           );
           await _channel!.ready.timeout(const Duration(seconds: 8));
+          _startClockSync(generation);
           _log('guest ws reconnect ready room=$roomId');
         } catch (e) {
           _log('guest ws reconnect failed room=$roomId error=$e');
@@ -928,35 +872,6 @@ class ColistenController {
     );
   }
 
-  Future<void> _guestForcedRestSync(
-    String roomId,
-    AudioPlayerService audio,
-    int generation, {
-    bool forceApply = false,
-  }) async {
-    if (!_guestBootstrapComplete ||
-        _connectionGeneration != generation ||
-        _isHost ||
-        _roomId != roomId ||
-        !ListeningRoomSession.instance.active) {
-      return;
-    }
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final localEngineDrift = _guestEngineDrifted(audio);
-    if (!forceApply &&
-        !localEngineDrift &&
-        _guestLastWsStateAtMs > 0 &&
-        nowMs - _guestLastWsStateAtMs < _guestPollWsSilenceMs) {
-      return;
-    }
-    await _guestPollRoomState(
-      roomId,
-      audio,
-      generation,
-      forceApply: forceApply || localEngineDrift,
-    );
-  }
-
   void _enqueueGuestWsMessage(
     String raw,
     AudioPlayerService audio,
@@ -967,44 +882,6 @@ class ColistenController {
       () => _handleGuestMessage(raw, audio, generation),
       debugLabel: 'ws',
     );
-  }
-
-  Future<void> _refreshGuestSnapshot(
-    String roomId,
-    AudioPlayerService audio, {
-    required int generation,
-    int delayMs = 700,
-    bool forceTrackReload = false,
-    bool forcePositionSync = false,
-  }) async {
-    await Future<void>.delayed(Duration(milliseconds: delayMs));
-    if (_connectionGeneration != generation) return;
-    if (_isHost || _roomId != roomId || !ListeningRoomSession.instance.active) {
-      return;
-    }
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    if (!forceTrackReload && !forcePositionSync) {
-      final wsSilent = _guestLastWsStateAtMs == 0 ||
-          nowMs - _guestLastWsStateAtMs >= _guestWsSnapshotSilenceMs;
-      if (!wsSilent) return;
-    }
-    try {
-      final state = await ColistenApi().getRoomState(roomId);
-      _log(
-        'guest snapshot room=$roomId v=${state.stateVersion} trackId=${state.trackId} key=${state.trackKey} pos=${state.positionSeconds.toStringAsFixed(3)} playing=${state.playing}',
-      );
-      if (state.stateVersion <= _guestAppliedVersion) return;
-      await _runOnGuestApplyChain(generation, () async {
-        if (state.stateVersion <= _guestAppliedVersion) return;
-        await _applyGuestState(
-          _roomStateMapFromDto(state),
-          audio,
-          generation: generation,
-          forceTrackReload: forceTrackReload,
-          forcePositionSync: forcePositionSync,
-        );
-      });
-    } catch (_) {}
   }
 
   Future<void> forceGuestSnapshotSync(
@@ -1302,33 +1179,36 @@ class ColistenController {
     return done.future;
   }
 
-  Map<String, dynamic> _roomStateMapFromDto(ColistenRoomStateDto state) =>
-      <String, dynamic>{
-        'stateVersion': state.stateVersion,
-        'controlSeq': state.controlSeq,
-        'isOpen': state.isOpen,
-        'trackId': state.trackId,
-        'trackKey': state.trackKey,
-        'queueTrackIds': state.queueTrackIds,
-        'queueTrackKeys': state.queueTrackKeys,
-        'positionSeconds': state.positionSeconds,
-        'playing': state.playing,
-        'shuffleEnabled': state.shuffleEnabled,
-        'repeatMode': state.repeatMode,
-        'controlPauseHostOnly': state.controlPauseHostOnly,
-        'controlSeekHostOnly': state.controlSeekHostOnly,
-        'controlShuffleHostOnly': state.controlShuffleHostOnly,
-        'controlRepeatHostOnly': state.controlRepeatHostOnly,
-        'controlSkipHostOnly': state.controlSkipHostOnly,
-        'controlPlaylistHostOnly': state.controlPlaylistHostOnly,
-        'participantIds': state.participantIds,
-        'wallClockMs': state.wallClockMs,
-        'queueRevision': state.queueRevision,
-        'trackEpoch': state.trackEpoch,
-        'hostRecovering': state.hostRecovering,
-        'recoverUntilMs': state.recoverUntilMs,
-        'serverTimeMs': state.serverTimeMs,
-      };
+  Map<String, dynamic> _roomStateMapFromDto(ColistenRoomStateDto state) {
+    final message = <String, dynamic>{
+      'stateVersion': state.stateVersion,
+      'controlSeq': state.controlSeq,
+      'isOpen': state.isOpen,
+      'trackId': state.trackId,
+      'trackKey': state.trackKey,
+      'queueTrackIds': state.queueTrackIds,
+      'queueTrackKeys': state.queueTrackKeys,
+      'positionSeconds': state.positionSeconds,
+      'playing': state.playing,
+      'shuffleEnabled': state.shuffleEnabled,
+      'repeatMode': state.repeatMode,
+      'controlPauseHostOnly': state.controlPauseHostOnly,
+      'controlSeekHostOnly': state.controlSeekHostOnly,
+      'controlShuffleHostOnly': state.controlShuffleHostOnly,
+      'controlRepeatHostOnly': state.controlRepeatHostOnly,
+      'controlSkipHostOnly': state.controlSkipHostOnly,
+      'controlPlaylistHostOnly': state.controlPlaylistHostOnly,
+      'participantIds': state.participantIds,
+      'wallClockMs': state.wallClockMs,
+      'queueRevision': state.queueRevision,
+      'trackEpoch': state.trackEpoch,
+      'hostRecovering': state.hostRecovering,
+      'recoverUntilMs': state.recoverUntilMs,
+      'serverTimeMs': state.serverTimeMs,
+    };
+    _roomClock.observe(message);
+    return message;
+  }
 
   /// Дискретная команда хоста: WS `command` + короткий REST-ack (второй broadcast с controlSeq).
   void _pushHostControlPacket(
@@ -1487,23 +1367,6 @@ class ColistenController {
             }
           }),
     );
-  }
-
-  void _scheduleDebouncedHostRest(
-    AudioPlayerService audio,
-    Map<String, dynamic> payload,
-  ) {
-    _hostRestDebounceAudio = audio;
-    _hostRestDebouncePayload = Map<String, dynamic>.from(payload);
-    _hostRestDebounceTimer?.cancel();
-    _hostRestDebounceTimer = Timer(const Duration(milliseconds: 350), () {
-      final a = _hostRestDebounceAudio;
-      final p = _hostRestDebouncePayload;
-      if (a == null || p == null || !_isHost || !ListeningRoomSession.instance.active) {
-        return;
-      }
-      _syncHostStateViaRest(a, force: true, payloadOverride: p);
-    });
   }
 
   void _pushHostStateNow(
@@ -1666,16 +1529,6 @@ class ColistenController {
         DateTime.now().millisecondsSinceEpoch + 2200;
   }
 
-  void _setHostAuthoritativeOverride(
-    Map<String, dynamic> override, {
-    int durationMs = 2200,
-  }) {
-    if (override.isEmpty) return;
-    _hostRemoteAuthoritativeOverride = Map<String, dynamic>.from(override);
-    _hostRemoteAuthoritativeOverrideUntilMs =
-        DateTime.now().millisecondsSinceEpoch + durationMs;
-  }
-
   void _applyHostRemoteAuthoritativeOverride(Map<String, dynamic> payload) {
     final override = _hostRemoteAuthoritativeOverride;
     if (override == null) return;
@@ -1730,7 +1583,9 @@ class ColistenController {
       _log('host connect aborted: room session inactive room=$roomId');
       return;
     }
+    final generation = _connectionGeneration;
     final acc = await AuthSessionStore.readAccount();
+    if (_connectionGeneration != generation) return;
     final token = acc?.sessionToken.trim() ?? '';
     if (token.isEmpty) throw StateError('Not logged in');
     _isHost = true;
@@ -1741,28 +1596,33 @@ class ColistenController {
     _sub = _channel!.stream.listen(
       (raw) {
         if (raw is! String) return;
+        if (_handleConnectionEvent(raw, audio, generation)) return;
         _onHostStateMessage(raw);
       },
       onError: (Object e, StackTrace st) {
         _log('host ws error room=$roomId error=$e');
       },
       onDone: () {
+        if (generation != _connectionGeneration) return;
         _log('host ws done room=$roomId');
+        unawaited(_restoreHostSocket(roomId, audio, generation));
       },
       cancelOnError: false,
     );
     try {
       await _channel!.ready.timeout(const Duration(seconds: 10));
+      _startClockSync(generation);
       _log('host ws ready room=$roomId');
     } catch (e) {
       _log('host ws ready timeout room=$roomId error=$e');
     }
-
-    _hostListener = null;
+    if (generation != _connectionGeneration) return;
 
     _transportSubscription = AudioTransportCoordinator.instance.events.listen((event) {
       if (!_isHost || _roomId != roomId ||
-          !ListeningRoomSession.instance.active || _hostOutboundBlockers > 0) return;
+          !ListeningRoomSession.instance.active || _hostOutboundBlockers > 0) {
+        return;
+      }
       // Automatic native playlist transitions have no UI action to publish them.
       // Remote applications never emit this engine-origin event.
       if (event.origin == AudioTransportOrigin.engine &&
@@ -1782,10 +1642,44 @@ class ColistenController {
     if (!_isHost || _roomId != roomId || !ListeningRoomSession.instance.active) {
       return;
     }
-    _hostListenerMutedUntilMs =
-        DateTime.now().millisecondsSinceEpoch + 800;
     _pushHostStateNow(audio, forceRest: true, forceWs: true);
+    _hostTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (_connectionGeneration != generation || !_isHost ||
+          !ListeningRoomSession.instance.active || !audio.engineIsPlaying ||
+          _hostOutboundBlockers > 0 || _pendingHostControlCommandId != null) {
+        return;
+      }
+      final payload = _hostStatePayload(audio);
+      _stampCommand(payload);
+      _sink(jsonEncode(payload));
+    });
     _log('host connect ready room=$roomId');
+  }
+
+  Future<void> _restoreHostSocket(
+    String roomId,
+    AudioPlayerService audio,
+    int generation,
+  ) async {
+    bool current() => _connectionGeneration == generation &&
+        _isHost && _roomId == roomId && ListeningRoomSession.instance.active;
+    // Keep the native player running while the server holds the room open.
+    for (final seconds in [1, 2, 3, 5]) {
+      await Future<void>.delayed(Duration(seconds: seconds));
+      if (!current()) return;
+      try {
+        await ColistenApi().getRoomState(roomId).timeout(const Duration(seconds: 2));
+        if (!current()) return;
+        await _connectHostImpl(roomId: roomId, audio: audio);
+        return;
+      } catch (error) {
+        if (!current()) return;
+        if (_isRoomNotFoundError(error)) break;
+      }
+    }
+    if (current()) {
+      ListeningRoomSession.instance.end(cause: ListeningRoomEndCause.hostEnded);
+    }
   }
 
   Future<void> _refreshHostSessionSnapshot(String roomId) async {
@@ -1860,12 +1754,12 @@ class ColistenController {
     _log(
       'host remote command room=$roomId sender=${j['senderUserId']} trackId=${j['trackId']} key=${j['trackKey']} pos=${j['positionSeconds'] ?? j['position']} playing=${j['playing']} shuffle=${j['shuffleEnabled']} repeat=${j['repeatMode']}',
     );
-    final remoteSerial = ++_hostRemoteCommandSerial;
+    // Commands are partial updates. A later pause must not discard an earlier
+    // seek. Preserve wire order unless a local action supersedes the chain.
     final localActionSerialAtReceipt = _hostLocalActionSerial;
     _hostRemoteCommandChain = _hostRemoteCommandChain.then((_) async {
       if (!_isCurrentRemoteCommand(
         generation: generation,
-        remoteSerial: remoteSerial,
         localActionSerialAtReceipt: localActionSerialAtReceipt,
       )) {
         _log('host remote command dropped stale-before-apply room=$roomId');
@@ -1881,12 +1775,10 @@ class ColistenController {
           j,
           audio,
           generation: generation,
-          remoteSerial: remoteSerial,
           localActionSerialAtReceipt: localActionSerialAtReceipt,
         );
         if (!_isCurrentRemoteCommand(
               generation: generation,
-              remoteSerial: remoteSerial,
               localActionSerialAtReceipt: localActionSerialAtReceipt,
             ) ||
             _roomId != roomId) {
@@ -1902,7 +1794,6 @@ class ColistenController {
       }
       if (_isCurrentRemoteCommand(
             generation: generation,
-            remoteSerial: remoteSerial,
             localActionSerialAtReceipt: localActionSerialAtReceipt,
           ) &&
           _roomId == roomId) {
@@ -1940,12 +1831,10 @@ class ColistenController {
 
   bool _isCurrentRemoteCommand({
     required int generation,
-    required int remoteSerial,
     required int localActionSerialAtReceipt,
   }) {
     return _connectionGeneration == generation &&
         _isHost &&
-        remoteSerial == _hostRemoteCommandSerial &&
         localActionSerialAtReceipt == _hostLocalActionSerial;
   }
 
@@ -1953,7 +1842,6 @@ class ColistenController {
     Map<String, dynamic> j,
     AudioPlayerService audio, {
     required int generation,
-    required int remoteSerial,
     required int localActionSerialAtReceipt,
   }) async {
     final payload = Map<String, dynamic>.from(_hostStatePayload(audio));
@@ -1986,7 +1874,6 @@ class ColistenController {
         j,
         audio,
         generation: generation,
-        remoteSerial: remoteSerial,
         localActionSerialAtReceipt: localActionSerialAtReceipt,
       );
       return;
@@ -2005,7 +1892,6 @@ class ColistenController {
     Map<String, dynamic> j,
     AudioPlayerService audio, {
     required int generation,
-    required int remoteSerial,
     required int localActionSerialAtReceipt,
   }) async {
     final pos = ((j['positionSeconds'] as num?) ?? (j['position'] as num?))
@@ -2020,7 +1906,6 @@ class ColistenController {
       await audio.pauseFromRoomSync();
       if (!_isCurrentRemoteCommand(
         generation: generation,
-        remoteSerial: remoteSerial,
         localActionSerialAtReceipt: localActionSerialAtReceipt,
       )) {
         return;
@@ -2032,7 +1917,6 @@ class ColistenController {
       );
       if (!_isCurrentRemoteCommand(
         generation: generation,
-        remoteSerial: remoteSerial,
         localActionSerialAtReceipt: localActionSerialAtReceipt,
       )) {
         return;
@@ -2045,7 +1929,6 @@ class ColistenController {
       );
       if (!_isCurrentRemoteCommand(
         generation: generation,
-        remoteSerial: remoteSerial,
         localActionSerialAtReceipt: localActionSerialAtReceipt,
       )) {
         return;
@@ -2098,6 +1981,7 @@ class ColistenController {
           .timeout(const Duration(seconds: 2));
       _scheduleGuestWsReconnect(roomId, audio, generation);
     } catch (e) {
+      if (_connectionGeneration != generation) return;
       if (_isRoomNotFoundError(e)) {
         await _handleRoomClosedByHost(audio);
       } else {
@@ -2159,8 +2043,8 @@ class ColistenController {
       final controlAdvanced = _guestControlSeqAdvanced(j);
       final pos = _guestSyncPositionSeconds(j);
       final posDiffMs =
-          ((pos * 1000).round() - audio.position.inMilliseconds).abs();
-      final positionMeaningful = posDiffMs >= 180;
+          ((pos * 1000).round() - audio.enginePosition.inMilliseconds).abs();
+      final positionMeaningful = posDiffMs >= RoomClock.toleranceMs(playing);
       _log(
         'guest ws state room=$_roomId v=$ver cs=${_guestControlSeqFrom(j)} trackId=${j['trackId']} key=${j['trackKey']} pos=${pos.toStringAsFixed(3)} playing=$playing reload=$needsTrackReload queue=$queueMismatch ctrl=$controlAdvanced',
       );
@@ -2232,8 +2116,8 @@ class ColistenController {
     final controlAdvanced = _guestControlSeqAdvanced(j);
     final pos = _guestSyncPositionSeconds(j);
     final posDiffMs =
-        ((pos * 1000).round() - audio.position.inMilliseconds).abs();
-    final positionMeaningful = posDiffMs >= 180;
+        ((pos * 1000).round() - audio.enginePosition.inMilliseconds).abs();
+    final positionMeaningful = posDiffMs >= RoomClock.toleranceMs(playing);
     final transportOnly = audio.currentTrack != null &&
         !needsTrackReload &&
         !queueMismatch &&
@@ -2296,20 +2180,15 @@ class ColistenController {
       _scheduleGuestStateApply(j, audio, generation: generation);
       return;
     }
-    final lastTransportPos = _guestLastTransportPositionSeconds;
-    final serverPositionChanged = lastTransportPos == null ||
-        (lastTransportPos - pos).abs() >= 0.2;
     final targetMs = (pos * 1000).round();
     final target = Duration(milliseconds: targetMs);
-    final diffMs = (targetMs - audio.position.inMilliseconds).abs();
-    final seekThresholdMs = playing ? 280 : 180;
-    final needsSeek = serverPositionChanged || diffMs >= seekThresholdMs;
+    final diffMs = (targetMs - audio.enginePosition.inMilliseconds).abs();
+    final needsSeek = diffMs >= RoomClock.toleranceMs(playing);
     final playPauseNeeded = _guestOutOfSyncWithServer(playing, audio);
     // Пауза до seek на Android; seek не ждём play/pause-очередь (иначе seek «замораживается»).
     if (!playing && playPauseNeeded) {
       await _guestTransportEngineOp(() async {
         await audio.pauseFromRoomSync();
-        _guestHostPausedAtMs = DateTime.now().millisecondsSinceEpoch;
       }, label: 'pause');
     }
     if (_connectionGeneration != generation ||
@@ -2361,7 +2240,6 @@ class ColistenController {
   }
 
   void _completeGuestFirstRealtimeIfNeeded() {
-    _guestNeedsFirstRealtimeHardSync = false;
     final firstRealtime = _guestFirstRealtimeStateCompleter;
     if (firstRealtime != null && !firstRealtime.isCompleted) {
       firstRealtime.complete();
@@ -2409,12 +2287,6 @@ class ColistenController {
     return !_sameStringList(currentQueueKeys, queueKeys);
   }
 
-  bool _guestNeedsFullStateApply(
-    Map<String, dynamic> j,
-    AudioPlayerService audio,
-  ) =>
-      _guestNeedsTrackReload(j, audio) || _guestNeedsQueueSync(j, audio);
-
   void _scheduleGuestStateApply(
     Map<String, dynamic> j,
     AudioPlayerService audio, {
@@ -2443,7 +2315,7 @@ class ColistenController {
     if (ver <= _guestAppliedVersion && !needsTrackReload) return;
     final pos = _guestSyncPositionSeconds(j);
     final diffMs =
-        ((pos * 1000).round() - audio.position.inMilliseconds).abs();
+        ((pos * 1000).round() - audio.enginePosition.inMilliseconds).abs();
     final playing = j['playing'] as bool? ?? false;
     final playingChanged = _guestServerPlayingChanged(playing);
     await _applyGuestState(
@@ -2462,18 +2334,11 @@ class ColistenController {
 
   void _commitGuestTransportApply(Map<String, dynamic> j, int version) {
     final playing = j['playing'] as bool? ?? false;
-    final pos = _guestSyncPositionSeconds(j);
-    _guestTargetPositionSeconds = pos;
-    _guestTargetPlaying = playing;
-    _guestTargetAnchorLocalMs =
-        (j['wallClockMs'] as num?)?.toInt() ??
-        DateTime.now().millisecondsSinceEpoch;
     _applySessionState(j);
     if (version > _guestAppliedVersion) {
       _guestAppliedVersion = version;
     }
     _guestLastAppliedPlaybackSig = _roomPlaybackSignature(j);
-    _guestLastTransportPositionSeconds = pos;
     _guestLastKnownPlaying = playing;
     final shuffle = j['shuffleEnabled'] as bool?;
     final repeat = (j['repeatMode'] as String?)?.trim().toLowerCase();
@@ -2508,6 +2373,8 @@ class ColistenController {
         nowMs - _guestLastWsStateAtMs < _guestPollWsSilenceMs) {
       return;
     }
+    if (_guestPollInFlight) return;
+    _guestPollInFlight = true;
     try {
       final state = await ColistenApi()
           .getRoomState(roomId)
@@ -2531,9 +2398,10 @@ class ColistenController {
       final interpolatedPollPos = _guestSyncPositionSeconds(map);
       final posDiffMs =
           ((interpolatedPollPos * 1000).round() -
-                  audio.position.inMilliseconds)
+                  audio.enginePosition.inMilliseconds)
               .abs();
       final needsApply = forceApply ||
+          posDiffMs >= RoomClock.toleranceMs(state.playing) ||
           state.stateVersion > _guestAppliedVersion ||
           controlAdvanced ||
           engineDrift ||
@@ -2547,7 +2415,6 @@ class ColistenController {
       final transportOnly = audio.currentTrack != null &&
           !trackReload &&
           !queueMismatch &&
-          (controlAdvanced || engineDrift || playingChanged) &&
           _guestNeedsTransportSync(map, audio);
       final metadataOnly = audio.currentTrack != null &&
           !trackReload &&
@@ -2624,11 +2491,14 @@ class ColistenController {
       if (_connectionGeneration != generation) return;
       _markGuestWsApplied(state.stateVersion);
     } catch (e) {
+      if (_connectionGeneration != generation) return;
       if (_isRoomNotFoundError(e)) {
         await _handleRoomClosedByHost(audio);
         return;
       }
       _log('guest poll error room=$roomId error=$e');
+    } finally {
+      if (_connectionGeneration == generation) _guestPollInFlight = false;
     }
   }
 
@@ -2712,15 +2582,6 @@ class ColistenController {
     _log(
       '$roleTag playback room=$_roomId trackId=$tid key=$trackKey pos=${pos.toStringAsFixed(3)} playing=$playing forceReload=$forceTrackReload',
     );
-    final wallClockMs = (j['wallClockMs'] as num?)?.toInt() ?? 0;
-    final anchorLocalMs = wallClockMs > 0
-        ? wallClockMs
-        : DateTime.now().millisecondsSinceEpoch;
-    if (guestTimelineHints) {
-      _guestTargetPositionSeconds = pos;
-      _guestTargetPlaying = playing;
-      _guestTargetAnchorLocalMs = anchorLocalMs;
-    }
     final effectiveQueueKeys = queueKeys.isNotEmpty
         ? queueKeys
         : queueIds.map((id) => 'srv:$id').toList();
@@ -2771,16 +2632,16 @@ class ColistenController {
       );
       final targetMs = (pos * 1000).round();
       final transportDiffMs =
-          (targetMs - audio.position.inMilliseconds).abs();
+          (targetMs - audio.enginePosition.inMilliseconds).abs();
       final needsSeek =
           forcePositionSync ||
-          transportDiffMs >= 700 ||
+          transportDiffMs >= RoomClock.toleranceMs(playing) ||
           (guestTimelineHints && _guestNeedsInitialHardSync);
       // Пауза до seek: иначе seek в той же позиции на части Android снова запускает play.
       if (!playing) {
         await _applyGuestServerPlaying(audio, serverPlaying: false);
         if (_connectionGeneration != applyGeneration) return;
-        if (needsSeek && transportDiffMs >= 180) {
+        if (needsSeek) {
           await audio.seekFromRoomSync(Duration(milliseconds: targetMs));
         }
       } else {
@@ -2791,11 +2652,6 @@ class ColistenController {
           }
         }
         await _applyGuestServerPlaying(audio, serverPlaying: true);
-        if (guestTimelineHints && !needsSeek && transportDiffMs < 1500) {
-          _guestTargetPositionSeconds = pos;
-          _guestTargetPlaying = true;
-          _guestTargetAnchorLocalMs = anchorLocalMs;
-        }
       }
       if (_connectionGeneration != applyGeneration) return;
       _log('$roleTag transport-only apply room=$_roomId playing=$playing');
@@ -2814,7 +2670,7 @@ class ColistenController {
         !forcePositionSync &&
         roomQueue.isNotEmpty) {
       final queueOnlyDiffMs =
-          ((pos * 1000).round() - audio.position.inMilliseconds).abs();
+          ((pos * 1000).round() - audio.enginePosition.inMilliseconds).abs();
       await audio.syncQueuePreservingPlayback(roomQueue);
       if (_connectionGeneration != applyGeneration) return;
       if (queueOnlyDiffMs < 900) {
@@ -2854,36 +2710,19 @@ class ColistenController {
         await audio.syncQueuePreservingPlayback(roomQueue);
       }
     }
-    final seekPos = Duration(milliseconds: (pos * 1000).round());
-    final currentMs = audio.position.inMilliseconds;
-    final targetMs = seekPos.inMilliseconds;
-    final signedDiffMs = targetMs - currentMs;
-    final hardSyncNow = guestTimelineHints && _guestNeedsInitialHardSync;
-    final needForwardHardSeek = signedDiffMs >= 900;
-    final needBackwardHardSeek = signedDiffMs <= -1800;
-    final shouldSeek = playing
-        ? forcePositionSync ||
-              hardSyncNow ||
-              trackWasReloaded ||
-              needForwardHardSeek ||
-              needBackwardHardSeek
-        : forcePositionSync || hardSyncNow || trackWasReloaded;
-    _log(
-      '$roleTag seek decision targetMs=$targetMs currentMs=$currentMs signedDiffMs=$signedDiffMs shouldSeek=$shouldSeek reloaded=$trackWasReloaded',
+    // Queue resolution and decoder startup can take seconds on slow devices.
+    final seekPos = Duration(
+      milliseconds: (_guestSyncPositionSeconds(j) * 1000).round(),
     );
-    if (shouldSeek) {
-      await _seekGuestToTarget(
-        audio: audio,
-        target: seekPos,
-        trackWasReloaded: trackWasReloaded,
-        generation: applyGeneration,
-        playing: playing,
-      );
+    final drift = (seekPos - audio.enginePosition).inMilliseconds.abs();
+    if (forcePositionSync || trackWasReloaded ||
+        (guestTimelineHints && _guestNeedsInitialHardSync) ||
+        drift >= RoomClock.toleranceMs(playing)) {
+      await audio.seekFromRoomSync(seekPos);
       if (_connectionGeneration != applyGeneration) return;
-      if (guestTimelineHints) {
-        _guestNeedsInitialHardSync = false;
-      }
+      if (guestTimelineHints) _guestNeedsInitialHardSync = false;
     }
+
     await audio.applyRoomPlaybackModes(
       shuffleEnabled: shuffleEnabled,
       repeatMode: repeatMode,
@@ -2897,17 +2736,6 @@ class ColistenController {
         ? (_guestLastKnownPlaying ?? playing)
         : playing;
     await _applyGuestServerPlaying(audio, serverPlaying: effectivePlaying);
-    final needsPostSettleSeek =
-        guestTimelineHints &&
-        effectivePlaying &&
-        (forcePositionSync || hardSyncNow || trackWasReloaded);
-    if (needsPostSettleSeek) {
-      await _postSettleGuestSeek(
-        audio: audio,
-        target: seekPos,
-        generation: applyGeneration,
-      );
-    }
   }
 
   Future<void> _applyGuestState(
@@ -3021,55 +2849,6 @@ class ColistenController {
     if (_guestEngineMatchesServer(playing, audio)) {
       _guestLastKnownPlaying = playing;
     }
-    final pendingPlaying = _guestPendingPlayPausePlaying;
-    if (pendingPlaying != null && j['playing'] == pendingPlaying) {
-      _guestPendingPlayPausePlaying = null;
-      _guestPendingPlayPauseUntilMs = 0;
-    }
-  }
-
-  Future<void> _seekGuestToTarget({
-    required AudioPlayerService audio,
-    required Duration target,
-    required bool trackWasReloaded,
-    required int generation,
-    required bool playing,
-  }) async {
-    if (trackWasReloaded) {
-      // После замены источника некоторые устройства принимают seek только со второй попытки.
-      await Future<void>.delayed(const Duration(milliseconds: 220));
-      if (_connectionGeneration != generation) return;
-    }
-    await audio.seekFromRoomSync(target);
-    final targetMs = target.inMilliseconds;
-    if (!playing || targetMs < 1200) return;
-    final attempts = trackWasReloaded ? 4 : 2;
-    for (var i = 0; i < attempts; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      if (_connectionGeneration != generation) return;
-      final actualMs = audio.position.inMilliseconds;
-      final diffMs = (targetMs - actualMs).abs();
-      if (diffMs <= 350) return;
-      await audio.seekFromRoomSync(target);
-    }
-  }
-
-  Future<void> _postSettleGuestSeek({
-    required AudioPlayerService audio,
-    required Duration target,
-    required int generation,
-  }) async {
-    await Future<void>.delayed(const Duration(milliseconds: 700));
-    if (_connectionGeneration != generation) return;
-    if (!_guestTargetPlaying) return;
-    final targetMs = target.inMilliseconds;
-    final actualMs = audio.position.inMilliseconds;
-    final diffMs = (targetMs - actualMs).abs();
-    if (diffMs <= 260) return;
-    _log(
-      'guest post-settle seek targetMs=$targetMs actualMs=$actualMs diffMs=$diffMs',
-    );
-    await audio.seekFromRoomSync(target);
   }
 
   int? _resolveTrackId(Track? track) {
@@ -3153,19 +2932,8 @@ class ColistenController {
   }
 
   /// Позиция для гостя: без агрессивной экстраполяции вперёд (иначе +1–2с к хосту).
-  double _guestSyncPositionSeconds(Map<String, dynamic> j) {
-    final pos =
-        ((j['positionSeconds'] as num?) ?? (j['position'] as num?))
-            ?.toDouble() ??
-        0;
-    final playing = j['playing'] as bool? ?? false;
-    if (!playing) return pos;
-    final wallClock = (j['wallClockMs'] as num?)?.toInt() ?? 0;
-    if (wallClock <= 0) return pos;
-    final elapsedMs = DateTime.now().millisecondsSinceEpoch - wallClock;
-    final leadMs = (elapsedMs - _guestNetworkLatencyMs).clamp(0, _guestMaxLeadMs);
-    return pos + (leadMs / 1000.0);
-  }
+  double _guestSyncPositionSeconds(Map<String, dynamic> j) =>
+      _roomClock.position(j);
 
   String _roomPlaybackSignature(Map<String, dynamic> j) {
     final version = (j['stateVersion'] as num?)?.toInt() ?? 0;
@@ -3291,106 +3059,48 @@ class ColistenController {
     );
   }
 
-  void onGuestManualPlayPauseToggle(AudioPlayerService audio) {
+  void _sendGuestCommand(Map<String, dynamic> fields) {
     if (_isHost || !ListeningRoomSession.instance.active) return;
+    final message = <String, dynamic>{
+      'type': 'command',
+      'explicitAction': true,
+      ...fields,
+    };
+    _stampCommand(message);
+    _sink(jsonEncode(message));
   }
 
-  void sendGuestPlayPauseCommand(
-    AudioPlayerService audio, {
-    required bool playing,
-  }) {
-    if (_isHost || !ListeningRoomSession.instance.active) return;
-    final payload = _hostStatePayload(audio);
-    final positionSeconds = (payload['position'] as num?)?.toDouble() ?? 0;
-    final positionMs = (positionSeconds * 1000).round();
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final pendingPlaying = _guestPendingPlayPausePlaying;
-    if (pendingPlaying != null &&
-        pendingPlaying != playing &&
-        nowMs < _guestPendingPlayPauseUntilMs) {
-      _log(
-        'guest command playpause dropped pending-opposite room=$_roomId playing=$playing pending=$pendingPlaying pos=${positionSeconds.toStringAsFixed(3)}',
-      );
+  void sendGuestPlayPauseCommand({required bool playing}) {
+    if (!ListeningRoomSession.instance.canControlPause) return;
+    _sendGuestCommand({'playing': playing});
+  }
+
+  void sendGuestSeek(double seconds) {
+    if (!ListeningRoomSession.instance.canControlSeek) return;
+    _sendGuestCommand({'position': seconds});
+  }
+
+  void sendGuestSkip(AudioPlayerService audio, int direction) {
+    final room = ListeningRoomSession.instance;
+    if (!room.canControlSkip) return;
+    final keys = _queueTrackKeysFromAudio(audio);
+    final current = _resolveHostTrackFields(audio).trackKey;
+    if (current == null || keys.isEmpty) return;
+    final index = keys.indexOf(current);
+    if (index < 0) return;
+    if (direction < 0 && room.canControlSeek &&
+        (index == 0 || audio.enginePosition.inSeconds >= 3)) {
+      sendGuestSeek(0);
       return;
     }
-    final isDuplicateBounce =
-        _lastGuestPlayPauseCommandPlaying != null &&
-        _lastGuestPlayPauseCommandPlaying != playing &&
-        nowMs - _lastGuestPlayPauseCommandAtMs <= 1800 &&
-        (positionMs - _lastGuestPlayPauseCommandPositionMs).abs() <= 1000;
-    if (isDuplicateBounce) {
-      _log(
-        'guest command playpause dropped bounce room=$_roomId playing=$playing pos=${positionSeconds.toStringAsFixed(3)}',
-      );
-      return;
-    }
-    _lastGuestPlayPauseCommandAtMs = nowMs;
-    _lastGuestPlayPauseCommandPositionMs = positionMs;
-    _lastGuestPlayPauseCommandPlaying = playing;
-    _guestPendingPlayPausePlaying = playing;
-    _guestPendingPlayPauseUntilMs = nowMs + 2600;
-    final cmd = <String, dynamic>{
-      'type': 'command',
-      'playing': playing,
-      'position': positionSeconds,
-      'trackId': payload['trackId'],
-      'trackKey': payload['trackKey'],
-    };
-    _stampCommand(cmd);
-    _log(
-      'guest command playpause room=$_roomId playing=$playing trackId=${cmd['trackId']} key=${cmd['trackKey']} pos=${(cmd['position'] as double).toStringAsFixed(3)}',
-    );
-    final roomId = _roomId;
-    final generation = _connectionGeneration;
-    final serial = ++_guestCommandSerial;
-    _pushHostStateNow(
-      audio,
-      forceRest: true,
-      forceWs: true,
-      guestPayloadOverride: cmd,
-    );
-    unawaited(
-      Future<void>.delayed(const Duration(milliseconds: 650), () {
-        if (_isHost ||
-            _connectionGeneration != generation ||
-            _roomId != roomId ||
-            !ListeningRoomSession.instance.active ||
-            serial != _guestCommandSerial ||
-            _guestPendingPlayPausePlaying != playing) {
-          return;
-        }
-        _log(
-          'guest command playpause rest fallback room=$roomId playing=$playing pos=${positionSeconds.toStringAsFixed(3)}',
-        );
-        _pushHostStateNow(
-          audio,
-          forceRest: true,
-          forceWs: false,
-          guestPayloadOverride: cmd,
-        );
-      }),
-    );
-    unawaited(
-      Future<void>.delayed(const Duration(milliseconds: 1700), () {
-        if (_isHost ||
-            _connectionGeneration != generation ||
-            _roomId != roomId ||
-            !ListeningRoomSession.instance.active ||
-            serial != _guestCommandSerial ||
-            _guestPendingPlayPausePlaying != playing) {
-          return;
-        }
-        _log(
-          'guest command playpause rest retry room=$roomId playing=$playing pos=${positionSeconds.toStringAsFixed(3)}',
-        );
-        _pushHostStateNow(
-          audio,
-          forceRest: true,
-          forceWs: true,
-          guestPayloadOverride: cmd,
-        );
-      }),
-    );
+    final key = keys[(index + direction) % keys.length];
+    final id = key.startsWith('srv:') ? int.tryParse(key.substring(4)) : null;
+    _sendGuestCommand({
+      'trackKey': key,
+      'trackId': ?id,
+      'position': 0,
+      'playing': true,
+    });
   }
 
   void pushHostPlayPauseState(
@@ -3409,10 +3119,9 @@ class ColistenController {
     _hostLastPlayPausePushedPlaying = playing;
     _hostLastPlayPausePushAtMs = nowMs;
     _hostLocalActionSerial++;
-    _hostListenerMutedUntilMs = nowMs + 400;
     _hostLastSentSignature = null;
     _log(
-      'host playpause room=$_roomId playing=$playing pos=${(audio.position.inMilliseconds / 1000.0).toStringAsFixed(3)}',
+      'host playpause room=$_roomId playing=$playing pos=${(audio.enginePosition.inMilliseconds / 1000.0).toStringAsFixed(3)}',
     );
     final position = audio.enginePosition.inMilliseconds / 1000.0;
     _pushHostControlPacket(

@@ -64,6 +64,7 @@ class MiMusicAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   final AudioPlayer _player;
+  Duration get enginePosition => _player.position;
   final AndroidEqualizer? _androidEqualizer;
   bool _handlerDisposed = false;
   StreamSubscription<PlayerState>? _playerStateSub;
@@ -582,7 +583,9 @@ class MiMusicAudioHandler extends BaseAudioHandler with SeekHandler {
       artUri: t['artUri'] as String?,
     );
     if (_handlerDisposed || index != _queueIndex ||
-        index >= _queue.length || !identical(t, _queue[index])) return;
+        index >= _queue.length || !identical(t, _queue[index])) {
+      return;
+    }
     final duration = _player.duration ?? Duration.zero;
     mediaItem.add(
       MediaItem(

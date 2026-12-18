@@ -10,6 +10,7 @@ enum ListeningRoomEndCause {
   local,
   hostEnded,
   kicked,
+  replaced,
 }
 
 class ListeningRoomSession extends ChangeNotifier {
@@ -222,7 +223,9 @@ class ListeningRoomSession extends ChangeNotifier {
 
   void end({ListeningRoomEndCause cause = ListeningRoomEndCause.local}) {
     _lastEndCause = cause;
-    unawaited(ColistenController.instance.disconnect());
+    unawaited(ColistenController.instance.disconnect(
+      notifyServer: cause == ListeningRoomEndCause.local,
+    ));
     _active = false;
     _roomTitle = '';
     _hostUsername = '';
