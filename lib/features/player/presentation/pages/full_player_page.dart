@@ -10,7 +10,8 @@ import '../../../../core/offline/download_feedback.dart';
 import '../../../../core/l10n/app_localization.dart';
 import '../../../../core/network/playlists_api.dart';
 import '../../../../core/network/server_connectivity.dart';
-import '../../../../core/network/tracks_api.dart';
+import '../../../../presentation/widgets/room_music_picker.dart';
+import '../../../../presentation/widgets/room_permissions.dart';
 import '../../../../core/social/colisten_controller.dart';
 import '../../../../core/social/listening_room_session.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -22,7 +23,6 @@ import '../../../../core/player/player_cover_palette_service.dart';
 import '../../../../core/player/player_dock_host.dart';
 import '../../../../core/player/shell_route_back_guard.dart';
 import '../../../../core/widgets/track_cover.dart';
-import '../../../playlists/domain/entities/playlist.dart';
 import '../../../playlists/domain/repositories/playlists_repository.dart';
 import '../../../../presentation/widgets/artist_names_text.dart';
 import '../../../../presentation/pages/listening_room_page.dart';
@@ -702,12 +702,12 @@ void _showPlayerQueueSheet({
                         itemBuilder: (_, index) {
                           final item = queue[index];
                           final selected =
-                              item.assetPath == currentTrack.assetPath;
+                              item.assetPath == (audioPlayerService.currentTrack ?? currentTrack).assetPath;
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: Dismissible(
                               key: ValueKey('queue_${item.assetPath}_$index'),
-                              direction: canEditQueue
+                              direction: canEditQueue && !(roomActive && selected)
                                   ? DismissDirection.endToStart
                                   : DismissDirection.none,
                               background: Container(
@@ -721,16 +721,10 @@ void _showPlayerQueueSheet({
                                 ),
                                 child: const Icon(Icons.delete_rounded),
                               ),
-                              onDismissed: (_) {
-                                if (roomActive) {
-                                  audioPlayerService.removeFromQueue(
-                                    item.assetPath,
-                                  );
-                                } else {
-                                  audioPlayerService.removeFromQueue(
-                                    item.assetPath,
-                                  );
-                                }
+                              confirmDismiss: (_) async {
+                                await audioPlayerService.removeFromQueue(item.assetPath);
+                                // The authoritative queue rebuilds this list.
+                                return false;
                               },
                               child: ListTile(
                                 tileColor: palette.primaryDark.withValues(
@@ -766,26 +760,16 @@ void _showPlayerQueueSheet({
                                       ? 'Play next'
                                       : 'Играть следующим',
                                   icon: const Icon(Icons.playlist_play_rounded),
-                                  onPressed: canEditQueue
-                                      ? () {
-                                          if (roomActive) {
-                                            audioPlayerService.moveToPlayNext(
-                                              item.assetPath,
-                                            );
-                                          } else {
-                                            audioPlayerService.moveToPlayNext(
-                                              item.assetPath,
-                                            );
-                                          }
-                                        }
+                                  onPressed: canEditQueue && !selected
+                                      ? () => audioPlayerService.moveToPlayNext(item.assetPath)
                                       : null,
                                 ),
-                                onTap: () {
-                                  audioPlayerService.playTrack(
-                                    item,
-                                    queue: queue,
-                                    leaveListeningRoomSession: false,
-                                  );
+                                onTap: roomActive && !roomSession.canControlSkip ? null : () {
+                                  if (roomActive && !roomSession.isHost) {
+                                    ColistenController.instance.requestGuestTrack(item);
+                                  } else {
+                                    audioPlayerService.playTrack(item,queue:queue,leaveListeningRoomSession:false);
+                                  }
                                   Navigator.of(context).pop();
                                 },
                               ),
@@ -813,347 +797,21 @@ Future<void> _showAddTrackToQueueSheet({
   required bool roomActive,
   required PlaylistsRepository playlistsRepository,
 }) async {
-  final tracks = await _loadQueuePickerTracks();
-  final playlists = await _loadQueuePickerPlaylists(playlistsRepository);
-  if (!context.mounted) return;
-  await showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (_) {
-      var query = '';
-      return ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Container(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(context).height * 0.78,
-            ),
-            decoration: BoxDecoration(
-              color: palette.cardBackground.withValues(alpha: 0.72),
-              border: Border.all(
-                color: palette.textPrimary.withValues(alpha: 0.12),
-              ),
-            ),
-            child: DefaultTabController(
-              length: 3,
-              child: StatefulBuilder(
-                builder: (context, setSheetState) {
-                  final normalizedQuery = query.trim().toLowerCase();
-                  final visibleTracks = normalizedQuery.isEmpty
-                      ? tracks
-                      : tracks.where((track) {
-                          return track.title.toLowerCase().contains(
-                                normalizedQuery,
-                              ) ||
-                              track.artistDisplay.toLowerCase().contains(
-                                normalizedQuery,
-                              );
-                        }).toList();
-                  return Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                        child: TextField(
-                          onChanged: (value) =>
-                              setSheetState(() => query = value),
-                          decoration: InputDecoration(
-                            hintText:
-                                Localizations.localeOf(context).languageCode ==
-                                    'en'
-                                ? 'Search tracks'
-                                : 'Поиск треков',
-                            isDense: true,
-                            prefixIcon: const Icon(Icons.search_rounded),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                        ),
-                      ),
-                      TabBar(
-                        tabs: [
-                          Tab(
-                            text:
-                                Localizations.localeOf(context).languageCode ==
-                                    'en'
-                                ? 'Tracks'
-                                : 'Треки',
-                          ),
-                          Tab(
-                            text:
-                                Localizations.localeOf(context).languageCode ==
-                                    'en'
-                                ? 'My playlists'
-                                : 'Мои',
-                          ),
-                          Tab(
-                            text:
-                                Localizations.localeOf(context).languageCode ==
-                                    'en'
-                                ? 'Liked'
-                                : 'С лайком',
-                          ),
-                        ],
-                      ),
-                      Expanded(
-                        child: TabBarView(
-                          children: [
-                            _QueueTrackList(
-                              palette: palette,
-                              tracks: visibleTracks,
-                              emptyText:
-                                  Localizations.localeOf(
-                                        context,
-                                      ).languageCode ==
-                                      'en'
-                                  ? 'No tracks found'
-                                  : 'Треки не найдены',
-                              onAdd: (track) {
-                                audioPlayerService.addToQueue(track);
-                                Navigator.of(context).pop();
-                              },
-                            ),
-                            _QueuePlaylistList(
-                              palette: palette,
-                              playlists: playlists
-                                  .where((p) => !p.isLiked)
-                                  .toList(),
-                              tracks: tracks,
-                              playlistsRepository: playlistsRepository,
-                              audioPlayerService: audioPlayerService,
-                              emptyText:
-                                  Localizations.localeOf(
-                                        context,
-                                      ).languageCode ==
-                                      'en'
-                                  ? 'No playlists yet'
-                                  : 'Плейлистов пока нет',
-                              onDone: () => Navigator.of(context).pop(),
-                            ),
-                            _QueuePlaylistList(
-                              palette: palette,
-                              playlists: playlists
-                                  .where((p) => p.isLiked)
-                                  .toList(),
-                              tracks: tracks,
-                              playlistsRepository: playlistsRepository,
-                              audioPlayerService: audioPlayerService,
-                              emptyText:
-                                  Localizations.localeOf(
-                                        context,
-                                      ).languageCode ==
-                                      'en'
-                                  ? 'No liked playlists'
-                                  : 'Нет плейлистов с лайком',
-                              onDone: () => Navigator.of(context).pop(),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-      );
-    },
-  );
-}
-
-Future<List<Track>> _loadQueuePickerTracks() async {
+  final roomId = ColistenController.instance.roomId;
+  final selection = await pickQueueMusic(context,repository:playlistsRepository,
+    existing:audioPlayerService.activeQueue,favorites:audioPlayerService.likedPaths);
+  if (!context.mounted || selection == null || selection.isEmpty) return;
+  if (roomActive != roomSession.active ||
+      roomId != ColistenController.instance.roomId ||
+      (roomActive && !roomSession.canEditQueue)) {
+    return;
+  }
   try {
-    final remote = await TracksApi().fetchTracks(limit: 200);
-    return remote
-        .map(
-          (e) => Track(
-            assetPath: 'server_track_${e.id}',
-            title: e.title.trim().isEmpty ? '—' : e.title.trim(),
-            artist: e.artist,
-            audioFilePath: e.streamUrl(),
-            coverAssetPath: e.coverUrl(),
-            coverBytes: e.coverBytes,
-          ),
-        )
-        .toList();
+    await audioPlayerService.addTracksToQueue(selection);
   } catch (_) {
-    return const [];
-  }
-}
-
-Future<List<Playlist>> _loadQueuePickerPlaylists(
-  PlaylistsRepository playlistsRepository,
-) async {
-  try {
-    return await playlistsRepository.getPlaylists();
-  } catch (_) {
-    return const [];
-  }
-}
-
-Track? _trackByAssetPath(List<Track> tracks, String assetPath) {
-  for (final track in tracks) {
-    if (track.assetPath == assetPath) return track;
-  }
-  return null;
-}
-
-Future<List<Track>> _tracksFromPlaylist({
-  required Playlist playlist,
-  required List<Track> knownTracks,
-  required PlaylistsRepository playlistsRepository,
-}) async {
-  var detailed = playlist;
-  if (detailed.trackAssetPaths.isEmpty) {
-    detailed = await playlistsRepository.getPlaylist(playlist.id) ?? playlist;
-  }
-  final out = <Track>[];
-  for (final path in detailed.trackAssetPaths) {
-    final known = _trackByAssetPath(knownTracks, path);
-    if (known != null) {
-      out.add(known);
-      continue;
-    }
-    final id = TracksApi().parseServerTrackId(path);
-    if (id == null) continue;
-    try {
-      final remote = await TracksApi().fetchTrackById(id);
-      out.add(
-        Track(
-          assetPath: 'server_track_${remote.id}',
-          title: remote.title.trim().isEmpty ? '—' : remote.title.trim(),
-          artist: remote.artist,
-          audioFilePath: remote.streamUrl(),
-          coverAssetPath: remote.coverUrl(),
-          coverBytes: remote.coverBytes,
-        ),
-      );
-    } catch (_) {}
-  }
-  return out;
-}
-
-class _QueueTrackList extends StatelessWidget {
-  const _QueueTrackList({
-    required this.palette,
-    required this.tracks,
-    required this.emptyText,
-    required this.onAdd,
-  });
-
-  final AppColorPalette palette;
-  final List<Track> tracks;
-  final String emptyText;
-  final ValueChanged<Track> onAdd;
-
-  @override
-  Widget build(BuildContext context) {
-    if (tracks.isEmpty) {
-      return Center(
-        child: Text(emptyText, style: TextStyle(color: palette.textMuted)),
-      );
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-      itemCount: tracks.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final item = tracks[index];
-        return Material(
-          color: palette.primaryDark.withValues(alpha: 0.2),
-          borderRadius: BorderRadius.circular(12),
-          clipBehavior: Clip.antiAlias,
-          child: ListTile(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-            leading: const Icon(Icons.music_note_rounded),
-            title: Text(
-              item.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(
-              item.artistDisplay,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: const Icon(Icons.add_circle_outline_rounded),
-            onTap: () => onAdd(item),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _QueuePlaylistList extends StatelessWidget {
-  const _QueuePlaylistList({
-    required this.palette,
-    required this.playlists,
-    required this.tracks,
-    required this.playlistsRepository,
-    required this.audioPlayerService,
-    required this.emptyText,
-    required this.onDone,
-  });
-
-  final AppColorPalette palette;
-  final List<Playlist> playlists;
-  final List<Track> tracks;
-  final PlaylistsRepository playlistsRepository;
-  final AudioPlayerService audioPlayerService;
-  final String emptyText;
-  final VoidCallback onDone;
-
-  @override
-  Widget build(BuildContext context) {
-    if (playlists.isEmpty) {
-      return Center(
-        child: Text(emptyText, style: TextStyle(color: palette.textMuted)),
-      );
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-      itemCount: playlists.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final playlist = playlists[index];
-        return Material(
-          color: palette.primaryDark.withValues(alpha: 0.2),
-          borderRadius: BorderRadius.circular(12),
-          clipBehavior: Clip.antiAlias,
-          child: ListTile(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-            leading: const Icon(Icons.library_music_rounded),
-            title: Text(
-              playlist.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text('${playlist.displayTrackCount} tracks'),
-            trailing: const Icon(Icons.add_circle_outline_rounded),
-            onTap: () async {
-              final selected = await _tracksFromPlaylist(
-                playlist: playlist,
-                knownTracks: tracks,
-                playlistsRepository: playlistsRepository,
-              );
-              for (final track in selected) {
-                await audioPlayerService.addToQueue(track);
-              }
-              onDone();
-            },
-          ),
-        );
-      },
-    );
+    if(!context.mounted)return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
+      Localizations.localeOf(context).languageCode=='en'?'Could not update queue':'Не удалось обновить очередь')));
   }
 }
 
@@ -1337,27 +995,24 @@ void _showRoomManageSheet({
                                 );
                               },
                             ),
-                            _roomPermissionTile(
-                              context: context,
-                              palette: palette,
-                              title:
-                                  Localizations.localeOf(
-                                        context,
-                                      ).languageCode ==
-                                      'en'
-                                  ? 'Edit queue'
-                                  : 'Редактирование очереди',
-                              value: roomSession.playlistHostOnly,
-                              onChanged: (v) => applyRoomSettings(
-                                privateRoom: roomSession.privateRoom,
-                                pauseHostOnly: roomSession.pauseHostOnly,
-                                seekHostOnly: roomSession.seekHostOnly,
-                                shuffleHostOnly: roomSession.shuffleHostOnly,
-                                repeatHostOnly: roomSession.repeatHostOnly,
-                                skipHostOnly: roomSession.skipHostOnly,
-                                playlistHostOnly: v,
-                              ),
-                            ),
+                            Text(Localizations.localeOf(context).languageCode == 'en' ?
+                              'Guest permissions' : 'Права гостей',style:Theme.of(context).textTheme.titleMedium),
+                            RoomPermissions(allowed:{
+                              if (!roomSession.pauseHostOnly) RoomPermission.pause,
+                              if (!roomSession.seekHostOnly) RoomPermission.seek,
+                              if (!roomSession.skipHostOnly) RoomPermission.skip,
+                              if (!roomSession.shuffleHostOnly) RoomPermission.shuffle,
+                              if (!roomSession.repeatHostOnly) RoomPermission.repeat,
+                              if (!roomSession.playlistHostOnly) RoomPermission.queue,
+                            },onChanged:(allowed)=>applyRoomSettings(
+                              privateRoom:roomSession.privateRoom,
+                              pauseHostOnly:!allowed.contains(RoomPermission.pause),
+                              seekHostOnly:!allowed.contains(RoomPermission.seek),
+                              skipHostOnly:!allowed.contains(RoomPermission.skip),
+                              shuffleHostOnly:!allowed.contains(RoomPermission.shuffle),
+                              repeatHostOnly:!allowed.contains(RoomPermission.repeat),
+                              playlistHostOnly:!allowed.contains(RoomPermission.queue),
+                            )),
                             const SizedBox(height: 12),
                             FilledButton.icon(
                               onPressed: () {
@@ -1391,47 +1046,6 @@ void _showRoomManageSheet({
 }
 
 enum _RoomManageView { listeners, settings }
-
-Widget _roomPermissionTile({
-  required BuildContext context,
-  required AppColorPalette palette,
-  required String title,
-  required bool value,
-  required ValueChanged<bool> onChanged,
-}) {
-  return Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Row(
-      children: [
-        Expanded(
-          child: Text(title, style: TextStyle(color: palette.textSecondary)),
-        ),
-        SegmentedButton<bool>(
-          segments: [
-            ButtonSegment(
-              value: true,
-              label: Text(
-                Localizations.localeOf(context).languageCode == 'en'
-                    ? 'Host'
-                    : 'Хост',
-              ),
-            ),
-            ButtonSegment(
-              value: false,
-              label: Text(
-                Localizations.localeOf(context).languageCode == 'en'
-                    ? 'All'
-                    : 'Все',
-              ),
-            ),
-          ],
-          selected: {value},
-          onSelectionChanged: (v) => onChanged(v.first),
-        ),
-      ],
-    ),
-  );
-}
 
 class _TransportGlyph extends StatelessWidget {
   const _TransportGlyph({

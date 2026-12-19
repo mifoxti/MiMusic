@@ -807,7 +807,16 @@ class MiMusicAudioHandler extends BaseAudioHandler with SeekHandler {
       final paths = _queue.map((t) => t['path'] as String? ?? '').toList();
       _editingQueue = true;
       try {
-        for (var i = 0; i < queue.length; i++) {
+        // Appending a playlist needs one native update and keeps the decoder.
+        final appendOnly = paths.length < queue.length &&
+            paths.asMap().entries.every((e) => queue[e.key]['path'] == e.value);
+        if (appendOnly) {
+          await source.addAll([
+            for (final item in queue.skip(paths.length))
+              createAudioSource(item['path'] as String),
+          ]);
+        }
+        for (var i = 0; !appendOnly && i < queue.length; i++) {
           final wanted = queue[i]['path'] as String? ?? '';
           if (i < paths.length && paths[i] == wanted) continue;
           final existing = paths.indexOf(wanted, i);

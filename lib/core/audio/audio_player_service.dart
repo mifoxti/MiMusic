@@ -12,6 +12,7 @@ import '../network/tracks_api.dart';
 import '../offline/offline_download_repository.dart';
 import '../settings/settings_repository.dart';
 import '../social/colisten_controller.dart';
+import '../social/room_queue.dart';
 import '../social/listening_room_session.dart';
 import 'mimusic_audio_handler.dart';
 import 'track.dart';
@@ -367,7 +368,7 @@ class AudioPlayerService extends ChangeNotifier {
       );
       return;
     }
-    final resumeAt = position;
+    final resumeAt = enginePosition;
     final wasPlaying = isPlaying;
     final path = resolvedPlayablePath(current);
     final inQueue = nextQueue.any((t) => resolvedPlayablePath(t) == path);
@@ -405,94 +406,69 @@ class AudioPlayerService extends ChangeNotifier {
   }
 
   Future<void> removeFromQueue(String assetPath) async {
-    if (_activeQueue.isEmpty) return;
-    final nextQueue = _activeQueue
-        .where((e) => e.assetPath != assetPath)
-        .toList();
-    if (nextQueue.length == _activeQueue.length) return;
-    if (nextQueue.isEmpty) {
+    final room = ListeningRoomSession.instance;
+    if (room.active && (!room.canEditQueue || _currentTrack?.assetPath == assetPath)) {
+      return;
+    }
+    final updated = _activeQueue.where((t) => t.assetPath != assetPath).toList();
+    if (updated.length == _activeQueue.length) return;
+    if (updated.isEmpty) {
       await stop();
       _activeQueue = const [];
       notifyListeners();
       return;
     }
-
-    final current = _currentTrack;
-    if (current != null && current.assetPath == assetPath) {
-      await playTrack(
-        nextQueue.first,
-        queue: nextQueue,
-        leaveListeningRoomSession: false,
-      );
-      final room = ListeningRoomSession.instance;
-      if (room.active && room.canEditQueue) {
-        ColistenController.instance.pushHostState(
-          this,
-          includeQueueForGuest: true,
-        );
-      }
+    if (_currentTrack?.assetPath == assetPath) {
+      await playTrack(updated.first,queue:updated,leaveListeningRoomSession:false);
       return;
     }
-    await _applyQueueKeepingCurrent(nextQueue);
-    final room = ListeningRoomSession.instance;
-    if (room.active && room.canEditQueue) {
-      ColistenController.instance.pushHostState(
-        this,
-        includeQueueForGuest: true,
-      );
-    }
+    await _editQueue(updated);
   }
 
   Future<void> moveToPlayNext(String assetPath) async {
-    if (_activeQueue.length < 2) return;
-    final from = _activeQueue.indexWhere((e) => e.assetPath == assetPath);
-    if (from == -1) return;
-    final item = _activeQueue[from];
-    final updated = List<Track>.from(_activeQueue)..removeAt(from);
-    final currentPath = _currentTrack?.assetPath;
-    final currentIndex = currentPath == null
-        ? -1
-        : updated.indexWhere((e) => e.assetPath == currentPath);
-    final insertAt = currentIndex == -1
-        ? 0
-        : (currentIndex + 1).clamp(0, updated.length);
-    updated.insert(insertAt, item);
-    await _applyQueueKeepingCurrent(updated);
     final room = ListeningRoomSession.instance;
-    if (room.active && room.canEditQueue) {
-      ColistenController.instance.pushHostState(
-        this,
-        includeQueueForGuest: true,
-      );
-    }
+    if (room.active && !room.canEditQueue) return;
+    if (_activeQueue.length < 2 || _currentTrack?.assetPath == assetPath) return;
+    final from = _activeQueue.indexWhere((e) => e.assetPath == assetPath);
+    if (from < 0) return;
+    final updated = List<Track>.from(_activeQueue);
+    final item = updated.removeAt(from);
+    final current = updated.indexWhere((t) => t.assetPath == _currentTrack?.assetPath);
+    updated.insert(current + 1, item);
+    await _editQueue(updated);
   }
 
-  Future<void> addToQueue(Track track) async {
-    final updated = List<Track>.from(_activeQueue);
-    if (updated.any((e) => e.assetPath == track.assetPath)) return;
-    updated.add(track);
-    if (_currentTrack == null) {
-      await playTrack(track, queue: updated, leaveListeningRoomSession: false);
-      final room = ListeningRoomSession.instance;
-      if (room.active && room.canEditQueue) {
-        ColistenController.instance.pushHostState(
-          this,
-          includeQueueForGuest: true,
-        );
-      }
+  Future<void> addToQueue(Track track) => addTracksToQueue([track]);
+
+  Future<void> addTracksToQueue(Iterable<Track> tracks) async {
+    final room = ListeningRoomSession.instance;
+    if (room.active && !room.canEditQueue) return;
+    final updated = mergeQueue(_activeQueue, tracks);
+    if (updated.isEmpty || updated.length == _activeQueue.length) return;
+    if (room.active && updated.length > roomQueueLimit) {
+      throw StateError('Room queue limit exceeded');
+    }
+    await _editQueue(updated);
+  }
+
+  Future<void> _editQueue(List<Track> updated) async {
+    final room = ListeningRoomSession.instance;
+    if (room.active && !room.isHost) {
+      ColistenController.instance.requestGuestQueue(updated);
       return;
     }
-    await _applyQueueKeepingCurrent(updated);
-    final room = ListeningRoomSession.instance;
-    if (room.active && room.canEditQueue) {
-      ColistenController.instance.pushHostState(
-        this,
-        includeQueueForGuest: true,
-      );
+    final wasHost = room.active && room.isHost;
+    if (_currentTrack == null) {
+      await playTrack(updated.first,queue:updated,leaveListeningRoomSession:false);
+    } else {
+      await _applyQueueKeepingCurrent(updated);
+    }
+    if (wasHost && room.active && room.isHost) {
+      room.replaceQueue(updated);
+      ColistenController.instance.pushHostState(this);
     }
   }
 
-  /// Скачивает серверный трек в локальное хранилище с учётом лимита кэша.
   Future<DownloadTrackResult> downloadTrack(Track track) {
     return _offlineDownloads.downloadTrack(track);
   }
@@ -899,6 +875,10 @@ class AudioPlayerService extends ChangeNotifier {
   Future<void> setShuffleEnabled(bool enabled) async {
     final room = ListeningRoomSession.instance;
     if (room.active && !room.canControlShuffle) return;
+    if (room.active && !room.isHost) {
+      ColistenController.instance.requestGuestShuffle(enabled);
+      return;
+    }
     await _handler.setShuffleEnabled(enabled);
     if (room.active && room.canControlShuffle) {
       ColistenController.instance.pushHostState(this);
@@ -913,6 +893,10 @@ class AudioPlayerService extends ChangeNotifier {
   Future<void> cycleLoopMode() async {
     final room = ListeningRoomSession.instance;
     if (room.active && !room.canControlRepeat) return;
+    if (room.active && !room.isHost) {
+      ColistenController.instance.requestGuestRepeat(roomRepeatModeWire);
+      return;
+    }
     await _handler.cycleLoopMode();
     if (room.active && room.canControlRepeat) {
       ColistenController.instance.pushHostState(this);

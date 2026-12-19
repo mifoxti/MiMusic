@@ -16,6 +16,7 @@ import '../network/tracks_api.dart';
 import '../audio/local_tracks.dart';
 import 'listening_room_session.dart';
 import 'room_clock.dart';
+import 'room_queue.dart';
 
 /// WebSocket Colisten: гость подстраивает плеер под состояние комнаты, хост пушит seek/track/play.
 class ColistenController {
@@ -51,7 +52,6 @@ class ColistenController {
   }
   bool _hostRestSyncInFlight = false;
   bool _hostPendingRestSync = false;
-  Map<String, dynamic>? _guestPendingCommandPayload;
   int _hostLastRestSyncAtMs = 0;
   int _hostLastWsSyncAtMs = 0;
   int _hostLastPlayPausePushAtMs = 0;
@@ -103,6 +103,8 @@ class ColistenController {
   bool? _guestLastKnownShuffleEnabled;
   String? _guestLastKnownRepeatMode;
   String? _roomId;
+  String? get roomId => _roomId;
+  int _queueRevision = 0;
   final Map<int, Track> _trackCache = <int, Track>{};
   final Map<int, String> _participantNameCache = <int, String>{};
   Map<String, Track>? _localTrackCacheByAssetPath;
@@ -411,7 +413,6 @@ class ColistenController {
     _pendingHostControlCommandId = null;
     _hostRestSyncInFlight = false;
     _hostPendingRestSync = false;
-    _guestPendingCommandPayload = null;
     _hostLastRestSyncAtMs = 0;
     _hostLastWsSyncAtMs = 0;
     _hostLastSentSignature = null;
@@ -454,6 +455,7 @@ class ColistenController {
     _guestWsApplyChain = Future<void>.value();
     _guestTransportApplyChain = Future<void>.value();
     _roomId = null;
+    _queueRevision = 0;
     _trackCache.clear();
     _participantNameCache.clear();
     _localTrackCacheByAssetPath = null;
@@ -1373,105 +1375,9 @@ class ColistenController {
     AudioPlayerService audio, {
     bool forceRest = false,
     bool forceWs = false,
-    Map<String, dynamic>? guestPayloadOverride,
     Map<String, dynamic>? hostPayloadOverride,
-    bool includeQueueForGuest = false,
   }) {
-    if (!_isHost) {
-      final roomId = _roomId;
-      if (!ListeningRoomSession.instance.active ||
-          roomId == null ||
-          roomId.isEmpty) {
-        return;
-      }
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      if (!forceWs && nowMs - _hostLastWsSyncAtMs < 120) return;
-      _hostLastWsSyncAtMs = nowMs;
-      final payload =
-          (guestPayloadOverride == null
-                ? _hostStatePayload(audio)
-                : Map<String, dynamic>.from(guestPayloadOverride))
-            ..['type'] = 'command';
-      _stampCommand(payload);
-      if (guestPayloadOverride == null && !includeQueueForGuest) {
-        // Regular command actions (play/pause/seek/skip/shuffle/repeat)
-        // must not mutate playlist implicitly.
-        payload.remove('queueTrackIds');
-        payload.remove('queueTrackKeys');
-      }
-      _log(
-        'guest command room=$_roomId ws=$forceWs rest=$forceRest trackId=${payload['trackId']} key=${payload['trackKey']} pos=${((payload['position'] as num?)?.toDouble() ?? 0).toStringAsFixed(3)} playing=${payload['playing']} shuffle=${payload['shuffleEnabled']} repeat=${payload['repeatMode']}',
-      );
-      if (forceWs) {
-        _sink(jsonEncode(payload));
-      }
-      if (forceRest && _hostRestSyncInFlight) {
-        _guestPendingCommandPayload = Map<String, dynamic>.from(payload);
-        return;
-      }
-      if (forceRest) {
-        _hostRestSyncInFlight = true;
-        final trackId = (payload['trackId'] as num?)?.toInt();
-        final trackKey = payload['trackKey'] as String?;
-        final queueTrackIdsRaw = payload['queueTrackIds'] as List?;
-        final queueTrackKeysRaw = payload['queueTrackKeys'] as List?;
-        final queueTrackIds = queueTrackIdsRaw
-            ?.map((e) => (e as num?)?.toInt())
-            .whereType<int>()
-            .toList();
-        final queueTrackKeys = queueTrackKeysRaw
-            ?.map((e) => e.toString())
-            .toList();
-        unawaited(
-          ColistenApi()
-              .pushHostState(
-                roomId: roomId,
-                messageType: 'command',
-                commandId: payload['commandId'] as String?,
-                senderSessionId: payload['senderSessionId'] as String?,
-                senderSeq: payload['senderSeq'] as int?,
-                trackId: trackId,
-                trackKey: trackKey,
-                queueTrackIds: queueTrackIds,
-                queueTrackKeys: queueTrackKeys,
-                positionSeconds: (payload['position'] as num?)?.toDouble() ?? 0,
-                playing: payload['playing'] as bool? ?? false,
-                shuffleEnabled: payload['shuffleEnabled'] as bool? ?? false,
-                repeatMode: payload['repeatMode'] as String? ?? 'off',
-              )
-              .then((state) async {
-                if (state != null) {
-                  _applyRoomDtoToSession(state);
-                  if (_isHost) {
-                    _noteHostRoomVersion(state.stateVersion);
-                  }
-                }
-                _log('guest rest command ok room=$roomId');
-              })
-              .catchError((e) {
-                _log('guest rest push error room=$roomId error=$e');
-                return null;
-              })
-              .whenComplete(() {
-                _hostRestSyncInFlight = false;
-                final pending = _guestPendingCommandPayload;
-                _guestPendingCommandPayload = null;
-                if (pending != null &&
-                    !_isHost &&
-                    _roomId == roomId &&
-                    ListeningRoomSession.instance.active) {
-                  _pushHostStateNow(
-                    audio,
-                    forceRest: true,
-                    forceWs: false,
-                    guestPayloadOverride: pending,
-                  );
-                }
-              }),
-        );
-      }
-      return;
-    }
+    if (!_isHost) return;
     if (_hostOutboundBlockers > 0 && !forceRest && !forceWs) {
       _log(
         'host push blocked room=$_roomId blockers=$_hostOutboundBlockers forceRest=$forceRest forceWs=$forceWs',
@@ -1819,8 +1725,6 @@ class ColistenController {
       'repeatMode',
       'trackId',
       'trackKey',
-      'queueTrackIds',
-      'queueTrackKeys',
     ]) {
       if (command.containsKey(key) && command[key] != null) {
         ack[key] = command[key];
@@ -1869,6 +1773,29 @@ class ColistenController {
             (j['queueTrackIds'] as List).isNotEmpty) ||
         (j['queueTrackKeys'] is List &&
             (j['queueTrackKeys'] as List).isNotEmpty);
+    if (hasQueueCommand) {
+      final expected = (j['expectedQueueRevision'] as num?)?.toInt();
+      if (expected != null && expected != _queueRevision) return;
+      if (!hasTrackCommand && j['position'] == null && j['playing'] == null) {
+        final keys = ((j['queueTrackKeys'] as List?) ?? const []).cast<String>();
+        final requested = keys.isNotEmpty ? keys :
+            (j['queueTrackIds'] as List).map((id) => 'srv:$id').toList();
+        // Editing the queue does not grant permission to skip the current song.
+        final current = audio.currentTrack;
+        if (current != null && !requested.contains(roomTrackKey(current))) return;
+        final next = await _buildQueueFromTrackKeys(requested);
+        if (next.length != requested.length ||
+            !_isCurrentRemoteCommand(generation:generation,
+              localActionSerialAtReceipt:localActionSerialAtReceipt) ||
+            (expected != null && expected != _queueRevision)) {
+          return;
+        }
+        await audio.syncQueuePreservingPlayback(next);
+        if (_connectionGeneration != generation) return;
+        ListeningRoomSession.instance.replaceQueue(next);
+        return;
+      }
+    }
     if (!hasTrackCommand && !hasQueueCommand) {
       await _applyLightweightRemoteCommand(
         j,
@@ -2963,6 +2890,8 @@ class ColistenController {
   void _applySessionState(Map<String, dynamic> j) {
     final session = ListeningRoomSession.instance;
     if (!session.active) return;
+    final revision = (j['queueRevision'] as num?)?.toInt() ?? 0;
+    if (revision > _queueRevision) _queueRevision = revision;
     final participantIds = ((j['participantIds'] as List?) ?? const [])
         .map((e) => (e as num?)?.toInt())
         .whereType<int>()
@@ -3080,6 +3009,45 @@ class ColistenController {
     _sendGuestCommand({'position': seconds});
   }
 
+  void requestGuestShuffle(bool enabled) {
+    if (!ListeningRoomSession.instance.canControlShuffle) return;
+    _sendGuestCommand({'shuffleEnabled': enabled});
+  }
+
+  void requestGuestRepeat(String current) {
+    if (!ListeningRoomSession.instance.canControlRepeat) return;
+    final next = switch (current) {
+      'off' => 'all',
+      'all' => 'one',
+      _ => 'off',
+    };
+    _sendGuestCommand({'repeatMode': next});
+  }
+
+  void requestGuestQueue(List<Track> tracks) {
+    if (!ListeningRoomSession.instance.canEditQueue || tracks.isEmpty) return;
+    final keys = tracks.map(roomTrackKey).toList();
+    _sendGuestCommand({
+      'queueTrackKeys': keys,
+      'queueTrackIds': [
+        for (final key in keys)
+          if (key.startsWith('srv:')) int.parse(key.substring(4)),
+      ],
+      if (_queueRevision > 0) 'expectedQueueRevision': _queueRevision,
+    });
+  }
+
+  void requestGuestTrack(Track track) {
+    if (!ListeningRoomSession.instance.canControlSkip) return;
+    final key = roomTrackKey(track);
+    _sendGuestCommand({
+      'trackKey': key,
+      if (key.startsWith('srv:')) 'trackId': int.parse(key.substring(4)),
+      'position': 0,
+      'playing': true,
+    });
+  }
+
   void sendGuestSkip(AudioPlayerService audio, int direction) {
     final room = ListeningRoomSession.instance;
     if (!room.canControlSkip) return;
@@ -3174,18 +3142,9 @@ class ColistenController {
     );
   }
 
-  void pushHostState(
-    AudioPlayerService audio, {
-    bool includeQueueForGuest = false,
-  }) {
-    if (_isHost) {
-      _hostLocalActionSerial++;
-    }
-    _pushHostStateNow(
-      audio,
-      forceRest: true,
-      forceWs: true,
-      includeQueueForGuest: includeQueueForGuest,
-    );
+  void pushHostState(AudioPlayerService audio) {
+    if (!_isHost) return;
+    _hostLocalActionSerial++;
+    _pushHostStateNow(audio, forceRest: true, forceWs: true);
   }
 }
