@@ -116,7 +116,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
   Future<void> _onPlayAllPressed() async {
     if (_favoriteTracks.isEmpty) return;
     final service = widget.audioPlayerService;
-    if (service.currentTrack != null) {
+    if (service.hasActiveQueue(_favoriteTracks)) {
       await service.togglePlayPause();
     } else {
       await _playAll();
@@ -315,11 +315,6 @@ class _FavoritesPageState extends State<FavoritesPage> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           title: Text(context.t('favorites.title')),
-          titleTextStyle: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: palette.textPrimary,
-          ),
           backgroundColor: Colors.transparent,
           elevation: 0,
           centerTitle: true,
@@ -438,39 +433,41 @@ class _FavoritesPageState extends State<FavoritesPage> {
             ),
           ),
           const SizedBox(height: 20),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: _favoriteTracks.isEmpty ? null : _onPlayAllPressed,
-              borderRadius: BorderRadius.circular(32),
-              child: Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.9),
-                    width: 2,
-                  ),
-                  color: palette.accent.withValues(alpha: 0.35),
-                  boxShadow: [
-                    BoxShadow(
-                      color: palette.accent.withValues(alpha: 0.25),
-                      blurRadius: 16,
-                      offset: const Offset(0, 4),
+          if (_favoriteTracks.isNotEmpty)
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: _onPlayAllPressed,
+                borderRadius: BorderRadius.circular(32),
+                child: Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.9),
+                      width: 2,
                     ),
-                  ],
-                ),
-                child: Icon(
-                  widget.audioPlayerService.isPlaying
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
-                  size: 36,
-                  color: Colors.white,
+                    color: palette.accent.withValues(alpha: 0.35),
+                    boxShadow: [
+                      BoxShadow(
+                        color: palette.accent.withValues(alpha: 0.25),
+                        blurRadius: 16,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    widget.audioPlayerService.isPlaying &&
+                        widget.audioPlayerService.hasActiveQueue(_favoriteTracks)
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 36,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );

@@ -4,6 +4,8 @@ import 'dart:ui';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../widgets/load_failure.dart';
+
 import '../../core/audio/audio_player_service.dart';
 import '../../core/auth/auth_session_store.dart';
 import '../../core/constants/app_constants.dart';
@@ -42,7 +44,7 @@ class NotificationsPage extends StatefulWidget {
 class _NotificationsPageState extends State<NotificationsPage> {
   List<ServerNotificationDto> _items = [];
   bool _loading = true;
-  String? _error;
+  bool _failed = false;
   bool _loggedIn = false;
   final Set<int> _deletingIds = {};
 
@@ -55,14 +57,14 @@ class _NotificationsPageState extends State<NotificationsPage> {
   Future<void> _load({bool fromUser = false}) async {
     if (fromUser && mounted) {
       if (!await ServerConnectivity.instance.guardUserNetworkAction(context)) {
-        setState(() => _loading = false);
+        if (mounted) setState(() => _loading = false);
         return;
       }
     }
     if (!mounted) return;
     setState(() {
       _loading = true;
-      _error = null;
+      _failed = false;
     });
     final acc = await AuthSessionStore.readAccount();
     final token = acc?.sessionToken.trim() ?? '';
@@ -90,8 +92,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
       if (fromUser) {
         await ServerConnectivity.instance.reportNetworkErrorIfOffline(context, e);
       }
+      if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _failed = true;
         _loading = false;
       });
     }
@@ -366,13 +369,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   ),
                 ),
               )
-            : _error != null
-            ? Center(
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: palette.textSecondary),
-                ),
-              )
+            : _failed
+            ? Center(child: LoadFailure(onRetry: _load))
             : _items.isEmpty
             ? Center(
                 child: Text(

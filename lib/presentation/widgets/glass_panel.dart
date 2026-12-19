@@ -35,8 +35,11 @@ class GlassPanel extends StatelessWidget {
               color: AppGlass.tint(isDark),
               boxShadow: AppGlass.cardShadows(isDark),
             ),
-            child: DefaultTextStyle(
-              style: TextStyle(color: palette.textPrimary),
+            child: Material(
+              type: MaterialType.transparency,
+              textStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: palette.textPrimary,
+              ),
               child: child,
             ),
           ),
@@ -565,18 +568,20 @@ class GlassChoiceChip extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                   ],
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: selected
-                          ? palette.textPrimary
-                          : palette.textSecondary,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                        color: selected
+                            ? palette.textPrimary
+                            : palette.textSecondary,
+                      ),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
                     ),
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),

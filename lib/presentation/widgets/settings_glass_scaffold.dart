@@ -177,17 +177,17 @@ class SettingsGlassAppBar extends StatelessWidget {
             iconColor: palette.textPrimary,
             onPressed: () => Navigator.of(context).pop(),
           ),
-          const Spacer(),
-          if (title != null)
-            Text(
-              title!,
+          Expanded(
+            child: Text(
+              title ?? '',
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
                 color: palette.textPrimary,
               ),
             ),
-          const Spacer(),
+          ),
           const SizedBox(width: 40),
         ],
       ),

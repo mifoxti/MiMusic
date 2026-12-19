@@ -3,6 +3,8 @@ import 'dart:async' show Timer, unawaited;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../presentation/widgets/load_failure.dart';
+
 import '../../../../core/audio/audio_player_service.dart';
 import '../../../../core/audio/local_tracks.dart';
 import '../../../../core/audio/track.dart';
@@ -72,7 +74,7 @@ class _HomePageState extends State<HomePage> {
   HomeSection? _section;
   List<Track> _localTracks = [];
   List<ServerTrackListItem> _serverTracks = [];
-  String? _serverTracksError;
+  bool _tracksFailed = false;
   List<Track> _chartNavTracks = const [];
   bool _isLoading = true;
   Timer? _homeSectionRefreshTimer;
@@ -162,24 +164,25 @@ class _HomePageState extends State<HomePage> {
       if (!mounted) return;
       setState(() {
         _serverTracks = remote;
-        _serverTracksError = null;
+        _tracksFailed = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
-      setState(() => _serverTracksError = e.toString());
+      setState(() => _tracksFailed = true);
     }
   }
 
   Future<void> _load({bool fromUser = false}) async {
     if (fromUser && mounted) {
       if (!await ServerConnectivity.instance.guardUserNetworkAction(context)) {
-        setState(() => _isLoading = false);
+        if (mounted) setState(() => _isLoading = false);
         return;
       }
+      if (!mounted) return;
     }
     setState(() {
       _isLoading = true;
-      _serverTracksError = null;
+      _tracksFailed = false;
     });
     try {
       final results = await Future.wait([
@@ -187,11 +190,11 @@ class _HomePageState extends State<HomePage> {
         loadLocalTracks(),
       ]);
       List<ServerTrackListItem> remote = [];
-      String? remoteErr;
+      var remoteFailed = false;
       try {
         remote = await TracksApi().fetchTracks(limit: 50);
       } catch (e) {
-        remoteErr = e.toString();
+        remoteFailed = true;
         if (fromUser && mounted) {
           await ServerConnectivity.instance.reportNetworkErrorIfOffline(
             context,
@@ -209,8 +212,8 @@ class _HomePageState extends State<HomePage> {
         setState(() {
           _section = section;
           _localTracks = results[1] as List<Track>;
-          _serverTracks = remote;
-          _serverTracksError = remoteErr;
+          if (!remoteFailed) _serverTracks = remote;
+          _tracksFailed = remoteFailed;
           _chartNavTracks = chartTracks;
           _isLoading = false;
         });
@@ -580,26 +583,30 @@ class _HomePageState extends State<HomePage> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        NavCardButton(
-                          title: context.t('home.forYou'),
-                          onTap: () => _openForYou(context),
-                          avatarColors: const [
-                            Color(0xFF5C4A50),
-                            Color(0xFF4A3D42),
-                          ],
-                          coverSources: _navCoverSources(
-                            _resolveRecommendedTracks(section),
+                        Expanded(
+                          child: NavCardButton(
+                            title: context.t('home.forYou'),
+                            onTap: () => _openForYou(context),
+                            avatarColors: const [
+                              Color(0xFF5C4A50),
+                              Color(0xFF4A3D42),
+                            ],
+                            coverSources: _navCoverSources(
+                              _resolveRecommendedTracks(section),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 12),
-                        NavCardButton(
-                          title: context.t('home.charts'),
-                          onTap: () => _openCharts(context),
-                          avatarColors: const [
-                            Color(0xFFC45C3E),
-                            Color(0xFF8B3A2E),
-                          ],
-                          coverSources: _navCoverSources(_chartNavTracks),
+                        Expanded(
+                          child: NavCardButton(
+                            title: context.t('home.charts'),
+                            onTap: () => _openCharts(context),
+                            avatarColors: const [
+                              Color(0xFFC45C3E),
+                              Color(0xFF8B3A2E),
+                            ],
+                            coverSources: _navCoverSources(_chartNavTracks),
+                          ),
                         ),
                       ],
                     ),
@@ -692,29 +699,32 @@ class _HomePageState extends State<HomePage> {
                     ),
                   if (section.recommendedArtists.isNotEmpty)
                     const SizedBox(height: 20),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: ReleasesSection(
-                      releases: section.latestReleases,
-                      onItemTap: (item) => _openReleaseCard(
-                        context,
-                        title: item.title,
-                        coverUrl: item.coverUrl,
-                        artistName:
-                            item.artist ??
-                            (section.recommendedArtists.isNotEmpty
-                                ? section.recommendedArtists.first.username
-                                : null),
-                        trackId: item.trackId,
+                  if (section.latestReleases.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: ReleasesSection(
+                        releases: section.latestReleases,
+                        onItemTap: (item) => _openReleaseCard(
+                          context,
+                          title: item.title,
+                          coverUrl: item.coverUrl,
+                          artistName:
+                              item.artist ??
+                              (section.recommendedArtists.isNotEmpty
+                                  ? section.recommendedArtists.first.username
+                                  : null),
+                          trackId: item.trackId,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 24),
+                    const SizedBox(height: 24),
+                  ],
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _ServerTracksDevSection(
+                    child: _NewTracksSection(
                       tracks: _serverTracks,
-                      errorText: _serverTracksError,
+                      failed: _tracksFailed,
+                      onRetry: () => _load(fromUser: true),
                       palette: palette,
                       formatDuration: _formatServerDuration,
                       onTrackTap: _playServerTrack,
@@ -731,18 +741,20 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// Нижний блок главной: последние треки с API (для проверки, что отдаёт сервер).
-class _ServerTracksDevSection extends StatelessWidget {
-  const _ServerTracksDevSection({
+/// Новые треки на главной.
+class _NewTracksSection extends StatelessWidget {
+  const _NewTracksSection({
     required this.tracks,
-    required this.errorText,
+    required this.failed,
+    required this.onRetry,
     required this.palette,
     required this.formatDuration,
     required this.onTrackTap,
   });
 
   final List<ServerTrackListItem> tracks;
-  final String? errorText;
+  final bool failed;
+  final VoidCallback onRetry;
   final AppColorPalette palette;
   final String Function(int? sec) formatDuration;
   final void Function(ServerTrackListItem) onTrackTap;
@@ -783,10 +795,10 @@ class _ServerTracksDevSection extends StatelessWidget {
   }
 
   Widget _buildBody(BuildContext context) {
-    if (errorText != null) {
-      return Text(
-        '${context.t('home.serverTracksError')}\n$errorText',
-        style: TextStyle(color: palette.textSecondary, fontSize: 13),
+    if (failed && tracks.isEmpty) {
+      return LoadFailure(
+        message: context.t('home.serverTracksError'),
+        onRetry: onRetry,
       );
     }
     if (tracks.isEmpty) {

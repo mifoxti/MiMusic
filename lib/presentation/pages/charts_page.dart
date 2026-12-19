@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/load_failure.dart';
+
 import '../../core/audio/audio_player_service.dart';
 import '../../core/audio/track.dart';
 import '../../core/network/charts_api.dart';
@@ -52,6 +54,7 @@ class _ChartsPageState extends State<ChartsPage> {
   List<ChartTrackDto> _rows = [];
   _ChartSortMode _sortMode = _ChartSortMode.today;
   bool _isLoading = true;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -126,6 +129,7 @@ class _ChartsPageState extends State<ChartsPage> {
       final dto = await ChartsApi().fetchTopTracks(limit: 30, sort: sortParam);
       if (!mounted) return;
       setState(() {
+        _failed = false;
         _rows = dto;
         _isLoading = false;
       });
@@ -133,9 +137,9 @@ class _ChartsPageState extends State<ChartsPage> {
     } catch (e) {
       if (!mounted) return;
       await ServerConnectivity.instance.reportNetworkErrorIfOffline(context, e);
+      if (!mounted) return;
       setState(() {
-        _entries = [];
-        _chartTracks = [];
+        _failed = true;
         _isLoading = false;
       });
     }
@@ -156,7 +160,7 @@ class _ChartsPageState extends State<ChartsPage> {
   Future<void> _onPlayAllPressed() async {
     if (_chartTracks.isEmpty) return;
     final service = widget.audioPlayerService;
-    if (service.currentTrack != null) {
+    if (service.hasActiveQueue(_chartTracks)) {
       await service.togglePlayPause();
     } else {
       await _onPlayAll();
@@ -205,11 +209,6 @@ class _ChartsPageState extends State<ChartsPage> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           title: Text(context.t('charts.title')),
-          titleTextStyle: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: palette.textPrimary,
-          ),
           backgroundColor: Colors.transparent,
           elevation: 0,
           centerTitle: true,
@@ -238,7 +237,9 @@ class _ChartsPageState extends State<ChartsPage> {
                   SliverToBoxAdapter(
                     child: _buildHeader(palette, topPadding),
                   ),
-                if (_entries.isEmpty)
+                if (_failed && _entries.isEmpty)
+                  SliverToBoxAdapter(child: LoadFailure(onRetry: _load))
+                else if (_entries.isEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 48),
@@ -336,39 +337,41 @@ class _ChartsPageState extends State<ChartsPage> {
             },
           ),
           const SizedBox(height: 20),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: _chartTracks.isEmpty ? null : _onPlayAllPressed,
-              borderRadius: BorderRadius.circular(32),
-              child: Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.9),
-                    width: 2,
-                  ),
-                  color: const Color(0xFFC45C3E).withValues(alpha: 0.35),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFFC45C3E).withValues(alpha: 0.22),
-                      blurRadius: 16,
-                      offset: const Offset(0, 4),
+          if (_chartTracks.isNotEmpty)
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: _onPlayAllPressed,
+                borderRadius: BorderRadius.circular(32),
+                child: Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.9),
+                      width: 2,
                     ),
-                  ],
-                ),
-                child: Icon(
-                  widget.audioPlayerService.isPlaying
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
-                  size: 36,
-                  color: Colors.white,
+                    color: const Color(0xFFC45C3E).withValues(alpha: 0.35),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFFC45C3E).withValues(alpha: 0.22),
+                        blurRadius: 16,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    widget.audioPlayerService.isPlaying &&
+                        widget.audioPlayerService.hasActiveQueue(_chartTracks)
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 36,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );

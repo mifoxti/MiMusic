@@ -41,7 +41,7 @@ class NavCardButton extends StatelessWidget {
           child: AppGlass.blurredTintLayer(
             isDark: isDark,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
               decoration: BoxDecoration(
                 color: glassTint,
                 borderRadius: BorderRadius.circular(AppConstants.radiusLarge),
@@ -49,16 +49,25 @@ class NavCardButton extends StatelessWidget {
                 boxShadow: AppGlass.cardShadows(isDark),
               ),
               child: Row(
-                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  _buildAvatarStack(palette),
-                  const SizedBox(width: 12),
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: palette.textPrimary,
+                  SizedBox(
+                    width: MediaQuery.sizeOf(context).width < 370 ? 42 : 58,
+                    height: 36,
+                    child: FittedBox(child: _buildAvatarStack(palette)),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: palette.textPrimary,
+                        ),
+                      ),
                     ),
                   ),
                 ],

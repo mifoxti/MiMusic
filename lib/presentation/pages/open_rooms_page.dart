@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/load_failure.dart';
+
 import '../../core/audio/audio_player_service.dart';
 import '../../core/auth/auth_session_store.dart';
 import '../../core/constants/app_constants.dart';
@@ -32,7 +34,7 @@ class OpenRoomsPage extends StatefulWidget {
 
 class _OpenRoomsPageState extends State<OpenRoomsPage> {
   bool _loading = true;
-  String? _error;
+  bool _failed = false;
   List<OpenColistenRoomDto> _rooms = const [];
 
   @override
@@ -44,7 +46,7 @@ class _OpenRoomsPageState extends State<OpenRoomsPage> {
   Future<void> _load() async {
     setState(() {
       _loading = true;
-      _error = null;
+      _failed = false;
     });
     try {
       final list = _dedupeOpenRooms(await ColistenApi().fetchOpenRooms());
@@ -57,7 +59,7 @@ class _OpenRoomsPageState extends State<OpenRoomsPage> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = context.t('common.errorLoading');
+        _failed = true;
         _loading = false;
       });
     }
@@ -143,7 +145,10 @@ class _OpenRoomsPageState extends State<OpenRoomsPage> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
-          title: Text(isEn ? 'Open rooms' : 'Открытые комнаты'),
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(isEn ? 'Open rooms' : 'Открытые комнаты'),
+          ),
           actions: [
             IconButton(
               onPressed: _loading ? null : _load,
@@ -153,13 +158,8 @@ class _OpenRoomsPageState extends State<OpenRoomsPage> {
         ),
         body: _loading
             ? Center(child: CircularProgressIndicator(color: palette.accent))
-            : _error != null
-                ? Center(
-                    child: Text(
-                      _error!,
-                      style: TextStyle(color: palette.textSecondary),
-                    ),
-                  )
+            : _failed
+                ? Center(child: LoadFailure(onRetry: _load))
                 : _rooms.isEmpty
                     ? Center(
                         child: Text(

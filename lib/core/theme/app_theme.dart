@@ -27,6 +27,13 @@ class AppPaletteExtension extends ThemeExtension<AppPaletteExtension> {
 }
 
 abstract final class AppTheme {
+  static TextStyle _titleStyle(AppColorPalette palette) => TextStyle(
+    fontFamily: 'Roboto',
+    fontSize: 18,
+    fontWeight: FontWeight.w600,
+    color: palette.textPrimary,
+  );
+
   static ThemeData get light {
     const p = LightPalette();
     return ThemeData(
@@ -47,7 +54,8 @@ abstract final class AppTheme {
       ),
       scaffoldBackgroundColor: p.primaryLight,
       fontFamily: 'Roboto',
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
+        titleTextStyle: _titleStyle(p),
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,
@@ -86,7 +94,8 @@ abstract final class AppTheme {
       ),
       scaffoldBackgroundColor: p.primaryLight,
       fontFamily: 'Roboto',
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
+        titleTextStyle: _titleStyle(p),
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,

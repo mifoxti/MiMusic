@@ -361,11 +361,6 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           title: Text(context.t('playlists.title')),
-          titleTextStyle: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: palette.textPrimary,
-          ),
           backgroundColor: Colors.transparent,
           elevation: 0,
           centerTitle: true,

@@ -105,12 +105,14 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              context.t('playlists.yours'),
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: palette.textPrimary,
+            Expanded(
+              child: Text(
+                context.t('playlists.yours'),
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: palette.textPrimary,
+                ),
               ),
             ),
             FilledButton.icon(
@@ -187,11 +189,6 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           title: Text(context.t('playlists.title')),
-          titleTextStyle: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: palette.textPrimary,
-          ),
           backgroundColor: Colors.transparent,
           elevation: 0,
           centerTitle: true,

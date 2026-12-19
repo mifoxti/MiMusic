@@ -29,7 +29,7 @@ Widget studioGlassPanel({
           border: Border.all(color: AppGlass.border(isDark)),
           boxShadow: AppGlass.cardShadows(isDark),
         ),
-        child: child,
+        child: Material(type: MaterialType.transparency, child: child),
       ),
     ),
   );

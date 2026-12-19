@@ -10,6 +10,7 @@ import '../../core/player/shell_route_back_guard.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/cover_image.dart';
+import '../widgets/load_failure.dart';
 
 class MyAlbumsPage extends StatefulWidget {
   const MyAlbumsPage({
@@ -26,7 +27,7 @@ class MyAlbumsPage extends StatefulWidget {
 class _MyAlbumsPageState extends State<MyAlbumsPage> {
   List<MyAlbumListItemRemote> _albums = [];
   bool _loading = true;
-  String? _error;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -35,13 +36,18 @@ class _MyAlbumsPageState extends State<MyAlbumsPage> {
   }
 
   Future<void> _load() async {
-    if (mounted && !await ServerConnectivity.instance.guardUserNetworkAction(context)) {
-      setState(() => _loading = false);
+    final online = await ServerConnectivity.instance.guardUserNetworkAction(context);
+    if (!mounted) return;
+    if (!online) {
+      setState(() {
+        _loading = false;
+        _failed = _albums.isEmpty;
+      });
       return;
     }
     setState(() {
       _loading = true;
-      _error = null;
+      _failed = false;
     });
     try {
       final list = await AlbumsApi().fetchMyAlbums();
@@ -53,8 +59,9 @@ class _MyAlbumsPageState extends State<MyAlbumsPage> {
     } catch (e) {
       if (!mounted) return;
       await ServerConnectivity.instance.reportNetworkErrorIfOffline(context, e);
+      if (!mounted) return;
       setState(() {
-        _error = context.t('common.errorLoading');
+        _failed = true;
         _loading = false;
       });
     }
@@ -83,8 +90,8 @@ class _MyAlbumsPageState extends State<MyAlbumsPage> {
         ),
         body: _loading
             ? Center(child: CircularProgressIndicator(color: palette.accent))
-            : _error != null
-                ? Center(child: Text(_error!, style: TextStyle(color: palette.textSecondary)))
+            : _failed
+                ? Center(child: LoadFailure(onRetry: _load))
                 : RefreshIndicator(
                     onRefresh: _load,
                     child: _albums.isEmpty
@@ -105,7 +112,7 @@ class _MyAlbumsPageState extends State<MyAlbumsPage> {
                         : ListView.separated(
                             padding: const EdgeInsets.all(16),
                             itemCount: _albums.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 10),
+                            separatorBuilder: (_, _) => const SizedBox(height: 10),
                             itemBuilder: (context, index) {
                               final a = _albums[index];
                               return _AlbumTile(
@@ -218,6 +225,7 @@ class _MyAlbumDetailPageState extends State<MyAlbumDetailPage> {
   }
 
   Future<void> _load() async {
+    if (!_loading) setState(() => _loading = true);
     try {
       final d = await AlbumsApi().fetchAlbumDetail(widget.albumId);
       if (!mounted) return;
@@ -258,10 +266,14 @@ class _MyAlbumDetailPageState extends State<MyAlbumDetailPage> {
       appBar: AppBar(title: Text(widget.title)),
       body: _loading
           ? Center(child: CircularProgressIndicator(color: palette.accent))
+          : _detail == null
+          ? Center(child: LoadFailure(onRetry: _load))
+          : tracks.isEmpty
+          ? Center(child: Text(context.t('albums.noTracks')))
           : ListView.separated(
               padding: const EdgeInsets.all(16),
               itemCount: tracks.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
+              separatorBuilder: (_, _) => const Divider(height: 1),
               itemBuilder: (context, i) {
                 final e = tracks[i];
                 return ListTile(

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/load_failure.dart';
+
 import '../../core/audio/audio_player_service.dart';
 import '../../core/audio/track.dart';
 import '../../core/auth/auth_session_store.dart';
@@ -28,7 +30,7 @@ class ForYouPage extends StatefulWidget {
 
 class _ForYouPageState extends State<ForYouPage> {
   List<Track> _serverRecTracks = [];
-  String? _serverRecError;
+  bool _failed = false;
   bool _loading = true;
   bool _loggedIn = false;
 
@@ -43,7 +45,7 @@ class _ForYouPageState extends State<ForYouPage> {
     final acc = await AuthSessionStore.readAccount();
     final loggedIn = acc != null && acc.sessionToken.isNotEmpty && acc.userId != null;
     List<Track> serverQueue = [];
-    String? serverErr;
+    var failed = false;
     if (loggedIn) {
       try {
         final dto = await RecommendationsApi().fetchRecommendedTracks(limit: 24);
@@ -61,15 +63,15 @@ class _ForYouPageState extends State<ForYouPage> {
               )
               .toList(),
         );
-      } catch (e) {
-        serverErr = e.toString();
+      } catch (_) {
+        failed = serverQueue.isEmpty;
       }
     }
     if (!mounted) return;
     setState(() {
       _loggedIn = loggedIn;
       _serverRecTracks = serverQueue;
-      _serverRecError = serverErr;
+      _failed = failed;
       _loading = false;
     });
   }
@@ -115,9 +117,7 @@ class _ForYouPageState extends State<ForYouPage> {
     if (queue.isEmpty) return;
     final service = widget.audioPlayerService;
     final first = queue.first;
-    final same = service.currentTrack?.assetPath == first.assetPath &&
-        service.currentTrack?.audioFilePath == first.audioFilePath;
-    if (same) {
+    if (service.hasActiveQueue(queue)) {
       await service.togglePlayPause();
       return;
     }
@@ -146,11 +146,6 @@ class _ForYouPageState extends State<ForYouPage> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           title: Text(context.t('forYou.title')),
-          titleTextStyle: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: palette.textPrimary,
-          ),
           backgroundColor: Colors.transparent,
           elevation: 0,
           centerTitle: true,
@@ -199,34 +194,36 @@ class _ForYouPageState extends State<ForYouPage> {
                             ),
                           ),
                           const SizedBox(height: 22),
-                          Center(
-                            child: Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                onTap: queue.isEmpty ? null : _onPlayMixPressed,
-                                borderRadius: BorderRadius.circular(40),
-                                child: Container(
-                                  width: 72,
-                                  height: 72,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: Colors.white.withValues(alpha: 0.85),
-                                      width: 2,
+                          if (queue.isNotEmpty)
+                            Center(
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  onTap: _onPlayMixPressed,
+                                  borderRadius: BorderRadius.circular(40),
+                                  child: Container(
+                                    width: 72,
+                                    height: 72,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: Colors.white.withValues(alpha: 0.85),
+                                        width: 2,
+                                      ),
+                                      color: palette.accent.withValues(alpha: 0.32),
                                     ),
-                                    color: palette.accent.withValues(alpha: 0.32),
-                                  ),
-                                  child: Icon(
-                                    widget.audioPlayerService.isPlaying
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
-                                    size: 40,
-                                    color: Colors.white,
+                                    child: Icon(
+                                      widget.audioPlayerService.isPlaying &&
+                                          widget.audioPlayerService.hasActiveQueue(queue)
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                      size: 40,
+                                      color: Colors.white,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
                           const SizedBox(height: 28),
                           if (!_loggedIn)
                             Text(
@@ -234,14 +231,9 @@ class _ForYouPageState extends State<ForYouPage> {
                               textAlign: TextAlign.center,
                               style: TextStyle(color: palette.textSecondary),
                             )
-                          else if (_serverRecError != null)
-                            Text(
-                              _serverRecError!,
-                              style: TextStyle(fontSize: 12, color: palette.textMuted),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          if (queue.isEmpty && _loggedIn)
+                          else if (_failed)
+                            LoadFailure(onRetry: _load),
+                          if (queue.isEmpty && _loggedIn && !_failed)
                             Padding(
                               padding: const EdgeInsets.symmetric(vertical: 24),
                               child: Text(
@@ -259,7 +251,7 @@ class _ForYouPageState extends State<ForYouPage> {
                       padding: EdgeInsets.fromLTRB(20, 0, 20, bottomContentInset),
                       sliver: SliverList.separated(
                         itemCount: queue.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
                         itemBuilder: (context, index) {
                           final t = queue[index];
                           return _ForYouTrackRow(

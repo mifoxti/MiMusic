@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/load_failure.dart';
+
 import '../../core/audio/audio_player_service.dart';
 import '../../core/l10n/app_localization.dart';
 import '../../core/network/server_connectivity.dart';
@@ -30,7 +32,7 @@ class StudioArtistStatsPage extends StatefulWidget {
 class _StudioArtistStatsPageState extends State<StudioArtistStatsPage> {
   MeStudioStatsDto? _stats;
   bool _loading = true;
-  String? _error;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -40,13 +42,15 @@ class _StudioArtistStatsPageState extends State<StudioArtistStatsPage> {
 
   Future<void> _load() async {
     if (!mounted) return;
-    if (!await ServerConnectivity.instance.guardUserNetworkAction(context)) {
+    final online = await ServerConnectivity.instance.guardUserNetworkAction(context);
+    if (!mounted) return;
+    if (!online) {
       setState(() => _loading = false);
       return;
     }
     setState(() {
       _loading = true;
-      _error = null;
+      _failed = false;
     });
     try {
       final stats = await StudioStatsApi().fetchArtistStats(days: 14);
@@ -58,8 +62,9 @@ class _StudioArtistStatsPageState extends State<StudioArtistStatsPage> {
     } catch (e) {
       if (!mounted) return;
       await ServerConnectivity.instance.reportNetworkErrorIfOffline(context, e);
+      if (!mounted) return;
       setState(() {
-        _error = context.t('common.errorLoading');
+        _failed = true;
         _loading = false;
       });
     }
@@ -119,13 +124,8 @@ class _StudioArtistStatsPageState extends State<StudioArtistStatsPage> {
         ),
         body: _loading
             ? Center(child: CircularProgressIndicator(color: palette.accent))
-            : _error != null
-                ? Center(
-                    child: Text(
-                      _error!,
-                      style: TextStyle(color: palette.textSecondary),
-                    ),
-                  )
+            : _failed || _stats == null
+                ? Center(child: LoadFailure(onRetry: _load))
                 : RefreshIndicator(
                     onRefresh: _load,
                     child: widget.audioPlayerService == null

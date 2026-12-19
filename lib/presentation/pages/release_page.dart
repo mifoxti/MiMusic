@@ -102,7 +102,9 @@ class ReleasePage extends StatelessWidget {
                           border: Border.all(color: palette.accent.withValues(alpha: 0.45)),
                         ),
                         child: Text(
-                          'NEW RELEASE',
+                          Localizations.localeOf(context).languageCode == 'en'
+                              ? 'NEW RELEASE'
+                              : 'НОВИНКА',
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
@@ -171,22 +173,6 @@ class ReleasePage extends StatelessWidget {
                             Localizations.localeOf(context).languageCode == 'en'
                                 ? 'Single'
                                 : 'Сингл',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: palette.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Icon(
-                            Icons.fiber_new_rounded,
-                            size: 14,
-                            color: palette.textSecondary,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            Localizations.localeOf(context).languageCode == 'en'
-                                ? 'Just now'
-                                : 'Только что',
                             style: TextStyle(
                               fontSize: 12,
                               color: palette.textSecondary,

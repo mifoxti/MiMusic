@@ -210,8 +210,15 @@ class _StudioAlbumEditorPageState extends State<StudioAlbumEditorPage> {
                   onPressed: _publishAlbumToServer,
                   icon: const Icon(Icons.cloud_upload_rounded),
                 ),
-              TextButton(onPressed: () => Navigator.pop(context), child: Text(context.t('common.cancel'))),
-              FilledButton(onPressed: _submit, child: Text(context.t('common.save'))),
+              if (MediaQuery.sizeOf(context).width < 400 ||
+                  MediaQuery.textScalerOf(context).scale(18) > 20)
+                IconButton.filled(
+                  tooltip: context.t('common.save'),
+                  onPressed: _submit,
+                  icon: const Icon(Icons.check_rounded),
+                )
+              else
+                FilledButton(onPressed: _submit, child: Text(context.t('common.save'))),
               const SizedBox(width: 8),
             ],
           ),
@@ -949,11 +956,15 @@ class _StudioTrackEditorPageState extends State<StudioTrackEditorPage> {
                               : Icons.cloud_upload_rounded,
                         ),
                 ),
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(context.t('common.cancel')),
-              ),
-              FilledButton(onPressed: _submit, child: Text(context.t('common.save'))),
+              if (MediaQuery.sizeOf(context).width < 400 ||
+                  MediaQuery.textScalerOf(context).scale(18) > 20)
+                IconButton.filled(
+                  tooltip: context.t('common.save'),
+                  onPressed: _submit,
+                  icon: const Icon(Icons.check_rounded),
+                )
+              else
+                FilledButton(onPressed: _submit, child: Text(context.t('common.save'))),
               const SizedBox(width: 8),
             ],
           ),

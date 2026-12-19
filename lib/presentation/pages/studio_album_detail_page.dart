@@ -237,11 +237,6 @@ class _StudioAlbumDetailPageState extends State<StudioAlbumDetailPage> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          titleTextStyle: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: palette.textPrimary,
-          ),
           backgroundColor: Colors.transparent,
           elevation: 0,
           iconTheme: IconThemeData(color: palette.textPrimary),

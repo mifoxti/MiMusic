@@ -36,3 +36,12 @@ class Track {
   /// Для виджетов: coverBytes != null → MemoryImage, иначе coverAssetPath.
   String? get coverFallbackPath => coverAssetPath;
 }
+
+/// Use stable track IDs so an offline copy still matches its streamed version.
+bool sameTrackOrder(List<Track> current, List<Track> candidate) {
+  if (candidate.isEmpty || current.length != candidate.length) return false;
+  for (var i = 0; i < current.length; i++) {
+    if (current[i].assetPath != candidate[i].assetPath) return false;
+  }
+  return true;
+}

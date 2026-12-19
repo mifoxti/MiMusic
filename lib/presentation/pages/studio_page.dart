@@ -186,6 +186,7 @@ class _StudioPageState extends State<StudioPage> {
       }
     }
 
+    if (!mounted) return;
     final customTracks = <Track>[];
     for (final id in customPaths) {
       final o = overrides[id];
@@ -427,11 +428,6 @@ class _StudioPageState extends State<StudioPage> {
           backgroundColor: Colors.transparent,
           appBar: AppBar(
             title: Text(context.t('studio.title')),
-            titleTextStyle: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-              color: palette.textPrimary,
-            ),
             backgroundColor: Colors.transparent,
             elevation: 0,
             leading: IconButton(

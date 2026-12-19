@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../widgets/load_failure.dart';
+
 import '../../core/audio/audio_player_service.dart';
 import '../../core/audio/track.dart';
 import '../../core/auth/auth_session_store.dart';
@@ -39,7 +41,6 @@ class UserPublicProfilePage extends StatefulWidget {
 
 class _UserPublicProfilePageState extends State<UserPublicProfilePage> {
   UserPublicProfileDto? _profile;
-  String? _error;
   bool _loading = true;
   bool _friendBusy = false;
   bool _isFriend = false;
@@ -54,7 +55,6 @@ class _UserPublicProfilePageState extends State<UserPublicProfilePage> {
   Future<void> _load() async {
     setState(() {
       _loading = true;
-      _error = null;
     });
     try {
       final acc = await AuthSessionStore.readAccount();
@@ -67,10 +67,9 @@ class _UserPublicProfilePageState extends State<UserPublicProfilePage> {
         _isFriend = friends.contains(widget.userId);
         _loading = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
         _loading = false;
       });
     }
@@ -174,33 +173,18 @@ class _UserPublicProfilePageState extends State<UserPublicProfilePage> {
   Widget build(BuildContext context) {
     final palette = AppPaletteExtension.of(context).palette;
 
-    if (_loading) {
-      return Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              palette.gradientStart,
-              palette.gradientMiddle,
-              palette.gradientEnd,
-            ],
-          ),
-        ),
-        child: Center(child: CircularProgressIndicator(color: palette.accent)),
-      );
-    }
-
-    if (_error != null) {
+    final p = _profile;
+    if (_loading || p == null) {
       return Scaffold(
+        appBar: AppBar(title: Text(widget.nickname)),
         body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(_error!, style: TextStyle(color: palette.textSecondary)),
-          ),
+          child: _loading
+              ? CircularProgressIndicator(color: palette.accent)
+              : LoadFailure(onRetry: _load),
         ),
       );
     }
 
-    final p = _profile!;
     final bust = DateTime.now().millisecondsSinceEpoch;
     final avatarUrl = userAvatarUrl(widget.userId, cacheBust: bust);
     final nick = p.nickname.trim().isNotEmpty ? p.nickname : widget.nickname;

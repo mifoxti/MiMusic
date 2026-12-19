@@ -960,26 +960,32 @@ class _BottomNavBar extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
-          _NavItem(
-            icon: Icons.music_note_rounded,
-            label: context.t('search.musicMode'),
-            isSelected: selectedIndex == 0,
-            palette: palette,
-            onTap: () => onTap(0),
+          Expanded(
+            child: _NavItem(
+              icon: Icons.music_note_rounded,
+              label: context.t('search.musicMode'),
+              isSelected: selectedIndex == 0,
+              palette: palette,
+              onTap: () => onTap(0),
+            ),
           ),
-          _NavItem(
-            icon: Icons.search_rounded,
-            label: context.t('common.search'),
-            isSelected: selectedIndex == 1,
-            palette: palette,
-            onTap: () => onTap(1),
+          Expanded(
+            child: _NavItem(
+              icon: Icons.search_rounded,
+              label: context.t('common.search'),
+              isSelected: selectedIndex == 1,
+              palette: palette,
+              onTap: () => onTap(1),
+            ),
           ),
-          _NavItem(
-            icon: Icons.person_rounded,
-            label: context.t('settings.profile'),
-            isSelected: selectedIndex == 2,
-            palette: palette,
-            onTap: () => onTap(2),
+          Expanded(
+            child: _NavItem(
+              icon: Icons.person_rounded,
+              label: context.t('settings.profile'),
+              isSelected: selectedIndex == 2,
+              palette: palette,
+              onTap: () => onTap(2),
+            ),
           ),
         ],
       ),
@@ -1008,7 +1014,7 @@ class _NavItem extends StatelessWidget {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1018,12 +1024,15 @@ class _NavItem extends StatelessWidget {
               color: isSelected ? palette.textPrimary : palette.textMuted,
             ),
             const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                color: isSelected ? palette.textPrimary : palette.textMuted,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color: isSelected ? palette.textPrimary : palette.textMuted,
+                ),
               ),
             ),
           ],

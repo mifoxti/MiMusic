@@ -112,6 +112,10 @@ class AudioPlayerService extends ChangeNotifier {
   /// Очередь из нескольких треков (для shuffle / repeat all).
   bool get hasMultiTrackQueue => _handler.hasMultiTrackQueue;
   List<Track> get activeQueue => List.unmodifiable(_activeQueue);
+
+  /// A collection button controls playback only for the same ordered queue.
+  bool hasActiveQueue(List<Track> tracks) =>
+      _currentTrack != null && sameTrackOrder(_activeQueue, tracks);
   Set<String> get downloadedPaths {
     return _offlineDownloads.downloadedTracks.map((t) => t.assetKey).toSet();
   }

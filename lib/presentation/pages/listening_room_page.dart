@@ -536,7 +536,7 @@ class _ListeningRoomPageState extends State<ListeningRoomPage> {
               color: palette.textPrimary.withValues(alpha: 0.14),
             ),
           ),
-          child: child,
+          child: Material(type: MaterialType.transparency, child: child),
         ),
       ),
     );
