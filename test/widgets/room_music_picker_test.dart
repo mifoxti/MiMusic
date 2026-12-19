@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mimusic/core/audio/track.dart';
@@ -28,6 +30,58 @@ class _Playlists implements PlaylistsRepository {
 }
 
 void main() {
+  testWidgets('catalog search ignores late results and adds an older track', (
+    tester,
+  ) async {
+    final old = Completer<List<Track>>();
+    final queries = <String>[];
+    final match = Track(assetPath: 'server_track_207', title: 'Archived');
+    List<Track>? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                result = await pickQueueMusic(
+                  context,
+                  repository: _Playlists(),
+                  existing: [],
+                  loadTracks: () async => [],
+                  searchTracks: (query) async {
+                    queries.add(query);
+                    if (query == 'old') return old.future;
+                    return [match];
+                  },
+                );
+              },
+              child: const Text('Choose'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Choose'));
+    await tester.pumpAndSettle();
+    final input = find.byType(TextField);
+    await tester.enterText(input, 'ol');
+    await tester.enterText(input, 'old');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.enterText(input, 'arch');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(queries, ['old', 'arch']);
+    expect(find.text('Archived'), findsOneWidget);
+    old.complete([]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archived'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add · 1'));
+    await tester.pumpAndSettle();
+    expect(result, [match]);
+  });
+
   testWidgets(
     'phone picker filters, resolves playlist details and submits only new tracks',
     (tester) async {

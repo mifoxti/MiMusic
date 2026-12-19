@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
 import '../../core/audio/track.dart';
+import '../../core/network/search_api.dart';
 import '../../core/network/tracks_api.dart';
 import '../../core/social/room_queue.dart';
 import '../../core/theme/app_theme.dart';
@@ -24,6 +26,7 @@ Future<List<Track>?> pickQueueMusic(
   required List<Track> existing,
   Set<String> favorites = const {},
   Future<List<Track>> Function()? loadTracks,
+  Future<List<Track>> Function(String)? searchTracks,
 }) => showModalBottomSheet<List<Track>>(
   context: context,
   isScrollControlled: true,
@@ -32,6 +35,7 @@ Future<List<Track>?> pickQueueMusic(
   builder: (_) => _MusicPicker(
     repository: repository,
     loadTracks: loadTracks,
+    searchTracks: searchTracks,
     existing: existing,
     favorites: favorites,
   ),
@@ -41,11 +45,13 @@ class _MusicPicker extends StatefulWidget {
   const _MusicPicker({
     required this.repository,
     required this.loadTracks,
+    required this.searchTracks,
     required this.existing,
     required this.favorites,
   });
   final PlaylistsRepository repository;
   final Future<List<Track>> Function()? loadTracks;
+  final Future<List<Track>> Function(String)? searchTracks;
   final List<Track> existing;
   final Set<String> favorites;
   @override
@@ -64,6 +70,57 @@ class _MusicPickerState extends State<_MusicPicker> {
   bool _trackError = false, _playlistError = false;
   String? _pending, _error;
   String _query = '';
+  final _catalog = SearchApi();
+  List<Track> _matches = [];
+  Timer? _debounce;
+  bool _searching = false;
+  bool _searchFailed = false;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  void _updateSearch(String text, int tab) {
+    final query = text.trim().toLowerCase();
+    _debounce?.cancel();
+    setState(() {
+      _query = query;
+      _tab = tab;
+      _error = null;
+      _matches = [];
+      _searchFailed = false;
+      _searching = tab != 2 && query.length >= 2;
+    });
+    if (!_searching) {
+      _debounce = null;
+      return;
+    }
+    // Only the most recent request may update the visible results.
+    late final Timer request;
+    _debounce = request = Timer(const Duration(milliseconds: 300), () async {
+      try {
+        final found = widget.searchTracks != null
+            ? await widget.searchTracks!(query)
+            : (await _catalog.searchTracks(
+                query: query,
+              )).map((item) => item.toTrack()).toList();
+        if (!mounted || request != _debounce) return;
+        setState(() {
+          _matches = found;
+          _searching = false;
+        });
+      } catch (_) {
+        if (!mounted || request != _debounce) return;
+        setState(() {
+          _searchFailed = true;
+          _searching = false;
+        });
+      }
+    });
+  }
+
   bool get en => Localizations.localeOf(context).languageCode == 'en';
 
   @override
@@ -130,6 +187,8 @@ class _MusicPickerState extends State<_MusicPicker> {
         paths: item.trackAssetPaths,
         known: [
           ..._tracks,
+          ..._matches,
+          ..._singles.values,
           ...widget.existing,
           ..._groups.values.expand((items) => items),
         ],
@@ -165,20 +224,24 @@ class _MusicPickerState extends State<_MusicPicker> {
     )..removeWhere((t) => _existing.contains(roomTrackKey(t)));
     final tooMany = selected.length + _existing.length > roomQueueLimit;
     final selectedKeys = selected.map(roomTrackKey).toSet();
-    final tracks = _tracks
+    final local = _tracks.where(
+      (t) => '${t.title} ${t.artistDisplay}'.toLowerCase().contains(_query),
+    );
+    final tracks = (_matches.isEmpty ? local : mergeQueue(local, _matches))
         .where(
           (t) =>
-              (_tab != 1 ||
-                  widget.favorites.contains(t.assetPath) ||
-                  widget.favorites.contains(t.audioFilePath)) &&
-              '${t.title} ${t.artistDisplay}'.toLowerCase().contains(_query),
+              _tab != 1 ||
+              widget.favorites.contains(t.assetPath) ||
+              widget.favorites.contains(t.audioFilePath),
         )
         .toList();
     final lists = _playlists
         .where((p) => p.title.toLowerCase().contains(_query))
         .toList();
     final count = _tab == 2 ? lists.length : tracks.length;
-    final failed = _tab == 2 ? _playlistError : _trackError;
+    final failed = _tab == 2
+        ? _playlistError
+        : _trackError && _query.length < 2;
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final compact = MediaQuery.sizeOf(context).height - keyboard < 430;
     return Padding(
@@ -222,8 +285,7 @@ class _MusicPickerState extends State<_MusicPicker> {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: TextField(
-                        onChanged: (v) =>
-                            setState(() => _query = v.trim().toLowerCase()),
+                        onChanged: (v) => _updateSearch(v, _tab),
                         decoration: InputDecoration(
                           isDense: true,
                           suffixIcon: keyboard > 0
@@ -233,7 +295,14 @@ class _MusicPickerState extends State<_MusicPicker> {
                                       FocusScope.of(context).unfocus(),
                                 )
                               : null,
-                          prefixIcon: const Icon(Icons.search),
+                          prefixIcon: _searching
+                              ? const Padding(
+                                  padding: EdgeInsets.all(14),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.search),
                           hintText: en
                               ? 'Track, artist or playlist'
                               : 'Трек, исполнитель или плейлист',
@@ -270,10 +339,7 @@ class _MusicPickerState extends State<_MusicPicker> {
                                             )
                                           : Colors.transparent,
                                     ),
-                                    onPressed: () => setState(() {
-                                      _tab = i;
-                                      _error = null;
-                                    }),
+                                    onPressed: () => _updateSearch(_query, i),
                                     child: FittedBox(
                                       fit: BoxFit.scaleDown,
                                       child: Text(label, maxLines: 1),
@@ -296,6 +362,17 @@ class _MusicPickerState extends State<_MusicPicker> {
                                 ),
                               ),
                             )
+                          : count == 0 && _searching
+                          ? const SizedBox.shrink()
+                          : count == 0 && _searchFailed
+                          ? Center(
+                              child: TextButton(
+                                onPressed: () => _updateSearch(_query, _tab),
+                                child: Text(
+                                  en ? 'Retry search' : 'Повторить поиск',
+                                ),
+                              ),
+                            )
                           : count == 0
                           ? Center(
                               child: Text(
@@ -303,7 +380,7 @@ class _MusicPickerState extends State<_MusicPicker> {
                               ),
                             )
                           : ListView.builder(
-                              key: ValueKey(_tab),
+                              key: ValueKey((_tab, _query)),
                               keyboardDismissBehavior:
                                   ScrollViewKeyboardDismissBehavior.onDrag,
                               itemCount: count,
