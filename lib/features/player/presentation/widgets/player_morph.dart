@@ -8,11 +8,13 @@ class PlayerMorph extends StatefulWidget {
     super.key,
     required this.expansion,
     required this.cover,
+    this.coverSize = 260,
     required this.play,
     required this.panel,
   });
   final Animation<double> expansion;
   final Widget cover;
+  final double coverSize;
   final Widget play;
   final Widget Function(Widget coverSlot, Widget playSlot) panel;
 
@@ -37,12 +39,12 @@ class _PlayerMorphState extends State<PlayerMorph> {
       final play = KeyedSubtree(key: _play, child: widget.play);
       return Flow(
         key: _flow,
-        delegate: _PlayerFlow(progress, _flow, _coverSlot, _playSlot),
+        delegate: _PlayerFlow(progress, _flow, _coverSlot, _playSlot, widget.coverSize),
         children: [
           widget.panel(
             SizedBox.square(
               key: _coverSlot,
-              dimension: 260,
+              dimension: widget.coverSize,
               child: moving ? null : cover,
             ),
             SizedBox.square(
@@ -60,7 +62,8 @@ class _PlayerMorphState extends State<PlayerMorph> {
 }
 
 class _PlayerFlow extends FlowDelegate {
-  _PlayerFlow(this.progress, this.flow, this.cover, this.play);
+  _PlayerFlow(this.progress, this.flow, this.cover, this.play, this.coverSize);
+  final double coverSize;
   final double progress;
   final GlobalKey flow, cover, play;
 
@@ -68,7 +71,7 @@ class _PlayerFlow extends FlowDelegate {
   BoxConstraints getConstraintsForChild(int i, BoxConstraints constraints) =>
       i == 0
       ? constraints
-      : BoxConstraints.tight(Size.square(i == 1 ? 260 : 76));
+      : BoxConstraints.tight(Size.square(i == 1 ? coverSize : 76));
 
   @override
   void paintChildren(FlowPaintingContext context) {
@@ -130,6 +133,10 @@ class _PlayerFlow extends FlowDelegate {
   }
 
   @override
+  bool shouldRelayout(_PlayerFlow oldDelegate) =>
+      coverSize != oldDelegate.coverSize;
+
+  @override
   bool shouldRepaint(_PlayerFlow oldDelegate) =>
-      progress != oldDelegate.progress;
+      progress != oldDelegate.progress || coverSize != oldDelegate.coverSize;
 }

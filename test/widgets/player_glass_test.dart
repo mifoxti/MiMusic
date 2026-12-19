@@ -13,6 +13,36 @@ import 'package:mimusic/features/home/presentation/widgets/floating_mini_player.
 import 'package:mimusic/features/player/presentation/widgets/player_morph.dart';
 
 void main() {
+  testWidgets('compact art has the same bounds on both sides of the handoff', (
+    tester,
+  ) async {
+    final animation = AnimationController(vsync: tester, value: 0.999);
+    addTearDown(animation.dispose);
+    final cover = GlobalKey();
+    for (final side in [180.0, 260.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PlayerMorph(
+            expansion: animation,
+            coverSize: side,
+            cover: ColoredBox(key: cover, color: Colors.red),
+            play: const SizedBox.shrink(),
+            panel: (art, play) => Column(children: [art, play]),
+          ),
+        ),
+      );
+      final art = find.byKey(cover);
+      expect(tester.getSize(art), Size.square(side));
+      final center = tester.getCenter(art);
+      animation.value = 1;
+      await tester.pump();
+      expect(tester.getSize(art), Size.square(side));
+      expect((tester.getCenter(art) - center).distance, lessThan(0.1));
+      animation.value = 0.999;
+      await tester.pump();
+    }
+  });
+
   testWidgets('cover and pause move continuously and rejoin the scroller', (
     tester,
   ) async {

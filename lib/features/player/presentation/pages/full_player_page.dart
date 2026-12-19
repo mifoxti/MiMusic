@@ -110,8 +110,15 @@ class FullPlayerDockPanel extends StatelessWidget {
         final downloading = audioPlayerService.isTrackDownloading(trackKey);
         final downloaded = audioPlayerService.isTrackDownloaded(trackKey);
 
+        // Keep the transport above the gesture inset on shorter displays.
+        // The moving image and its final slot always share the same size.
+        final availableHeight = MediaQuery.sizeOf(context).height -
+            MediaQuery.viewPaddingOf(context).vertical;
+        final coverSize = (availableHeight - 408).clamp(148.0, 260.0);
+        final compact = coverSize < 260;
         return PlayerMorph(
           expansion: expansion,
+          coverSize: coverSize,
           cover: Hero(
             tag: 'mimusic_player_cover',
             child: buildTrackCover(
@@ -119,8 +126,8 @@ class FullPlayerDockPanel extends StatelessWidget {
                   playerCoverPalette?.cachedCoverFor(track) ??
                   track.coverBytes ??
                   track.coverFallbackPath,
-              width: 260,
-              height: 260,
+              width: coverSize,
+              height: coverSize,
               borderRadius: BorderRadius.circular(32),
               placeholder: Container(
                 decoration: BoxDecoration(
@@ -244,7 +251,7 @@ class FullPlayerDockPanel extends StatelessWidget {
                     child: Column(
                       children: [
                         coverSlot,
-                        const SizedBox(height: 28),
+                        SizedBox(height: compact ? 16 : 28),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 28),
                           child: Column(
@@ -253,7 +260,7 @@ class FullPlayerDockPanel extends StatelessWidget {
                                 track.title,
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  fontSize: 26,
+                                  fontSize: compact ? 22 : 26,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: -0.4,
                                   height: 1.12,
