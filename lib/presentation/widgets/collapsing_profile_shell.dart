@@ -63,6 +63,9 @@ class CollapsingProfileShell extends StatelessWidget {
     final expandedHeight = coverHeight + 96;
     final collapsedHeight = kToolbarHeight + topPadding + 12;
 
+    // A settings page above this route must not add a back button to the root profile.
+    final reserveBackInset =
+        leading != null || ModalRoute.canPopOf(context) == true;
     final hasMini = audioPlayerService?.currentTrack != null;
     final bottomInset = MediaQuery.paddingOf(context).bottom +
         (hasMini
@@ -112,8 +115,6 @@ class CollapsingProfileShell extends StatelessWidget {
               )!;
 
               final top = MediaQuery.paddingOf(context).top;
-              final reserveBackInset =
-                  leading != null || Navigator.of(context).canPop();
 
               return Stack(
                 fit: StackFit.expand,
@@ -215,8 +216,7 @@ class CollapsingProfileShell extends StatelessWidget {
                         ),
                       ),
                     ),
-                  if (buildPinnedHeader == null &&
-                      (leading != null || Navigator.of(context).canPop()))
+                  if (buildPinnedHeader == null && reserveBackInset)
                     Positioned(
                       top: top + 8,
                       left: 8,
